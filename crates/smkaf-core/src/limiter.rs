@@ -150,6 +150,16 @@ impl Limiter {
         }
     }
 
+    /// Clear the delay line and gain path (not the parameter smoothers).
+    fn restart(&mut self) {
+        self.delay.fill(0.0);
+        self.ceilings.fill(self.ceiling.target());
+        self.detector.reset(self.len);
+        self.slot = 0;
+        self.frame = 0;
+        self.meter = 0.0;
+    }
+
     fn window_len(ms: f64, fs: f64) -> usize {
         (libm::round(ms * fs / 1000.0) as usize).max(1)
     }
@@ -166,9 +176,10 @@ impl Filter for Limiter {
             LOOKAHEAD => {
                 let len = Self::window_len(v, self.fs);
                 if len != self.len {
-                    // Changing the delay cannot be done seamlessly; restart.
+                    // Changing the delay cannot be done seamlessly; restart the
+                    // signal path, but keep gain ramps going.
                     self.len = len;
-                    self.reset();
+                    self.restart();
                 }
             }
             _ => {}
@@ -207,12 +218,7 @@ impl Filter for Limiter {
     }
 
     fn reset(&mut self) {
-        self.delay.fill(0.0);
-        self.ceilings.fill(self.ceiling.target());
-        self.detector.reset(self.len);
-        self.slot = 0;
-        self.frame = 0;
-        self.meter = 0.0;
+        self.restart();
         self.input_gain.snap();
         self.ceiling.snap();
     }
