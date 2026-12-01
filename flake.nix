@@ -33,6 +33,8 @@
               pkgs.lld
               pkgs.pkg-config
 
+              pkgs.graphviz # gst pipeline dots
+
               pkgs.nodejs
               pkgs.binaryen # wasm-opt
               pkgs.gnumake

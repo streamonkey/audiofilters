@@ -10,6 +10,9 @@ node_modules/
 /packaging/arch/*.pkg.tar.*
 .direnv/
 
+*.dot
+*.svg
+
 # Placeholders the Claude Code sandbox mounts over these paths
 /.bash_profile
 /.bashrc
