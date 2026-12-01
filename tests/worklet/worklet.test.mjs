@@ -42,6 +42,7 @@ for (const [kind, f] of filters.entries()) {
   const p0 = f.params[0];
   const changed = p0.min + (p0.max - p0.min) * 0.25;
 
+  const refMeters = [];
   for (let q = 0; q < quanta; q++) {
     const params = Object.fromEntries(descriptors.map((d) => [d.name, new Float32Array([d.defaultValue])]));
     if (q >= 50) params[p0.name][0] = changed;
@@ -54,6 +55,7 @@ for (const [kind, f] of filters.entries()) {
     const io = new Float32Array(ex.memory.buffer, ex.smkaf_buffer(h), 128 * channels);
     for (let i = 0; i < 128; i++) for (let c = 0; c < channels; c++) io[i * channels + c] = input[c][i];
     ex.smkaf_process(h, 128);
+    refMeters.push(ex.smkaf_meter(h));
     const ref = new Float32Array(ex.memory.buffer, ex.smkaf_buffer(h), 128 * channels);
     for (let i = 0; i < 128; i++) {
       for (let c = 0; c < channels; c++) {
@@ -61,7 +63,14 @@ for (const [kind, f] of filters.entries()) {
       }
     }
   }
-  assert.equal(proc.port.messages.some((m) => m.type === 'meter'), f.meter !== null, `${f.name}: meter messages`);
+  // One meter message per 4 quanta: the most gain reduction since the last
+  // one, the latest value for other meters.
+  const meters = proc.port.messages.filter((m) => m.type === 'meter').map((m) => m.value);
+  const expected = f.meter === null ? [] : Array.from({ length: quanta / 4 }, (_, i) => {
+    const window = refMeters.slice(i * 4, i * 4 + 4);
+    return f.meter.name === 'gain-reduction' ? Math.min(...window) : window[3];
+  });
+  assert.deepEqual(meters, expected, `${f.name}: meter messages`);
   proc.dispose();
   assert.equal(proc.process([[]], [[new Float32Array(128)]], {}), false);
   console.log(`ok    worklet ${f.name}`);

@@ -14,7 +14,13 @@ class SmkafProcessor extends AudioWorkletProcessor {
     super();
     const { module, channels } = options.processorOptions;
     this.names = FILTERS[kind].params.map((p) => p.name);
-    this.hasMeter = FILTERS[kind].meter !== null;
+    const { meter } = FILTERS[kind];
+    this.hasMeter = meter !== null;
+    // Gain reduction is reported as the most reduction since the last
+    // message, so short peaks between messages still show; other meters
+    // report the latest value.
+    this.holdMin = meter?.name === 'gain-reduction';
+    this.meterValue = Infinity;
     this.channels = channels;
     this.last = new Float32Array(this.names.length).fill(NaN);
     this.alive = true;
@@ -99,8 +105,13 @@ class SmkafProcessor extends AudioWorkletProcessor {
       this.latency = latency;
       this.port.postMessage({ type: 'latency', frames: latency });
     }
-    if (this.hasMeter && ++this.blocks % METER_INTERVAL === 0) {
-      this.port.postMessage({ type: 'meter', value: ex.smkaf_meter(this.handle) });
+    if (this.hasMeter) {
+      const m = ex.smkaf_meter(this.handle);
+      this.meterValue = this.holdMin ? Math.min(this.meterValue, m) : m;
+      if (++this.blocks % METER_INTERVAL === 0) {
+        this.port.postMessage({ type: 'meter', value: this.meterValue });
+        this.meterValue = Infinity;
+      }
     }
     return true;
   }
