@@ -111,6 +111,7 @@ export class FilterNode<N extends FilterName> {
   private readonly params: readonly ParamInfo[];
   private readonly values: Float32Array;
   private mirrorHandle: number;
+  private rejectReady!: (err: Error) => void;
 
   /** @internal use {@link AudioFilters.create} */
   constructor(
@@ -144,6 +145,7 @@ export class FilterNode<N extends FilterName> {
     });
 
     this.ready = new Promise((resolve, reject) => {
+      this.rejectReady = reject;
       this.node.port.onmessage = (e: MessageEvent) => {
         const msg = e.data;
         if (msg.type === 'meter') {
@@ -207,6 +209,11 @@ export class FilterNode<N extends FilterName> {
   }
 
   dispose(): void {
+    // A processor disposed before it started never reports; reject (no-op if
+    // `ready` already settled) without an unhandled rejection for callers
+    // that never awaited it.
+    this.ready.catch(() => {});
+    this.rejectReady(new Error(`${this.meta.name} node is disposed`));
     this.node.disconnect();
     this.node.port.postMessage({ type: 'dispose' });
     if (this.mirrorHandle) this.mirror.smkaf_free(this.mirrorHandle);
@@ -224,7 +231,8 @@ export class FilterNode<N extends FilterName> {
     return i;
   }
 
-  /** Convert to the number the filter uses: clamped, and rounded for booleans and choices. */
+  /** Convert to the number the filter uses, like `ParamInfo::sanitize` in Rust: NaN becomes the
+   *  default, then clamped, and rounded for booleans and choices. */
   private toNumber(i: number, value: ParamValue): number {
     const p = this.params[i];
     if (typeof value === 'string') {
@@ -232,7 +240,8 @@ export class FilterNode<N extends FilterName> {
       if (o < 0) throw new Error(`invalid value ${value} for ${p.name}`);
       return o;
     }
-    const v = Math.min(p.max, Math.max(p.min, Number(value)));
+    const n = Number(value);
+    const v = Number.isNaN(n) ? p.default : Math.min(p.max, Math.max(p.min, n));
     return p.kind === 'float' ? v : Math.round(v);
   }
 }
