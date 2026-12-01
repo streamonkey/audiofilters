@@ -329,7 +329,8 @@ function addFilter(name, params = {}) {
   if (meta.graph) {
     const canvas = document.createElement('canvas');
     side.append(canvas);
-    entry.draw = () => drawGraph(canvas, node, meta.graph);
+    // Skip draws scheduled before the filter was removed.
+    entry.draw = () => el.isConnected && drawGraph(canvas, node, meta.graph);
   }
   if (meta.meter) {
     const m = document.createElement('div');
