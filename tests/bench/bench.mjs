@@ -4,8 +4,7 @@
 // copy into and out of the wasm I/O buffer.
 //
 // usage: node tests/bench/bench.mjs <fixtures-dir> <smkaf.wasm>
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { load, run } from '../fixtures.mjs';
 
 const RUNS = 5;
 
@@ -15,36 +14,19 @@ if (!dir || !wasmPath) {
   process.exit(2);
 }
 
-const b = readFileSync(join(dir, 'input.f32'));
-const input = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
-const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
-const ex = instance.exports;
+const fixtures = await load(dir, wasmPath);
+const { manifest, input } = fixtures;
 const { rate, channels: ch, block, blocks } = manifest;
 const frames = blocks * block;
 const output = new Float32Array(input.length);
 
-function run(kind, events) {
-  const h = ex.smkaf_new(kind, rate, ch);
+function time(kind, events) {
   const start = performance.now();
-  let next = 0;
-  for (let i = 0; i < blocks; i++) {
-    while (next < events.length && events[next][0] === i) {
-      const [, p, v] = events[next++];
-      ex.smkaf_set_param(h, p, v);
-    }
-    const io = new Float32Array(ex.memory.buffer, ex.smkaf_buffer(h), block * ch);
-    io.set(input.subarray(i * block * ch, (i + 1) * block * ch));
-    ex.smkaf_process(h, block);
-    output.set(io, i * block * ch);
-    ex.smkaf_meter(h);
-  }
-  const ms = performance.now() - start;
-  ex.smkaf_free(h);
-  return ms;
+  run(fixtures, kind, events, output);
+  return performance.now() - start;
 }
 
-const best = (kind, events) => Math.min(...Array.from({ length: RUNS }, () => run(kind, events)));
+const best = (kind, events) => Math.min(...Array.from({ length: RUNS }, () => time(kind, events)));
 
 const audioMs = (frames / rate) * 1000;
 const pad = (s, n) => String(s).padStart(n);

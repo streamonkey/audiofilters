@@ -13,9 +13,10 @@ class SmkafProcessor extends AudioWorkletProcessor {
   constructor(options, kind) {
     super();
     const { module, channels } = options.processorOptions;
-    this.params = FILTERS[kind].params;
+    this.names = FILTERS[kind].params.map((p) => p.name);
+    this.hasMeter = FILTERS[kind].meter !== null;
     this.channels = channels;
-    this.last = new Float32Array(this.params.length).fill(NaN);
+    this.last = new Float32Array(this.names.length).fill(NaN);
     this.alive = true;
     this.handle = 0;
     this.fresh = true;
@@ -64,8 +65,8 @@ class SmkafProcessor extends AudioWorkletProcessor {
     }
 
     const ex = this.exports;
-    for (let i = 0; i < this.params.length; i++) {
-      const v = parameters[this.params[i].name][0];
+    for (let i = 0; i < this.names.length; i++) {
+      const v = parameters[this.names[i]][0];
       if (v !== this.last[i]) {
         ex.smkaf_set_param(this.handle, i, v);
         this.last[i] = v;
@@ -98,7 +99,7 @@ class SmkafProcessor extends AudioWorkletProcessor {
       this.latency = latency;
       this.port.postMessage({ type: 'latency', frames: latency });
     }
-    if (++this.blocks % METER_INTERVAL === 0) {
+    if (this.hasMeter && ++this.blocks % METER_INTERVAL === 0) {
       this.port.postMessage({ type: 'meter', value: ex.smkaf_meter(this.handle) });
     }
     return true;

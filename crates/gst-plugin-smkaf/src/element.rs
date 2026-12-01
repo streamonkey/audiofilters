@@ -35,8 +35,6 @@ struct State {
     /// Output frames still to drop: the silence the look-ahead emits before
     /// the first input frame comes out.
     skip: usize,
-    /// Whether audio went in since start or the last flush.
-    fed: bool,
     /// End time of the last processed input buffer, the timestamp for draining.
     next_pts: Option<gst::ClockTime>,
 }
@@ -182,12 +180,8 @@ impl FilterImp {
     }
 
     pub fn setup(&self, obj: &gst_base::BaseTransform, info: &gst_audio::AudioInfo) -> Result<(), gst::LoggableError> {
-        let mut filter = smkaf_core::create(self.desc, info.rate() as f32, info.channels() as usize);
         let applied = self.settings.lock().unwrap().values.clone();
-        for (i, v) in applied.iter().enumerate() {
-            filter.set_param(i, *v);
-        }
-        filter.reset();
+        let filter = smkaf_core::create_with(self.desc, info.rate() as f32, info.channels() as usize, &applied);
         let latency = filter.latency();
         *self.state.lock().unwrap() = Some(State {
             filter,
@@ -196,7 +190,6 @@ impl FilterImp {
             channels: info.channels() as usize,
             latency,
             skip: latency,
-            fed: false,
             next_pts: None,
         });
         if latency > 0 {
@@ -214,7 +207,6 @@ impl FilterImp {
         if let Some(s) = &mut *self.state.lock().unwrap() {
             s.filter.reset();
             s.skip = s.latency;
-            s.fed = false;
             s.next_pts = None;
         }
     }
@@ -223,7 +215,9 @@ impl FilterImp {
     pub fn drain(&self, obj: &gst_base::BaseTransform) {
         let buf = {
             let mut guard = self.state.lock().unwrap();
-            let Some(s) = guard.as_mut().filter(|s| s.latency > 0 && s.fed) else { return };
+            // Without input since start or flush, `skip` still covers the whole
+            // drain buffer, so `trim_and_stamp` drops it.
+            let Some(s) = guard.as_mut().filter(|s| s.latency > 0) else { return };
             let mut buf = gst::Buffer::with_size(s.latency * s.channels * 4).unwrap();
             let buf_mut = buf.get_mut().unwrap();
             {
@@ -242,6 +236,9 @@ impl FilterImp {
 
     /// Sync controlled properties to the buffer's stream time.
     pub fn before_transform(&self, obj: &gst_base::BaseTransform, buf: &gst::BufferRef) {
+        if !obj.has_active_control_bindings() {
+            return;
+        }
         let segment = obj.segment();
         let stream_time = segment
             .downcast_ref::<gst::ClockTime>()
@@ -290,7 +287,6 @@ impl FilterImp {
             state.filter.process(samples);
             samples.len() / state.channels
         };
-        state.fed = true;
         state.next_pts = buf_pts.map(|pts| pts + state.time(frames));
         let keep = state.trim_and_stamp(buf, buf_pts);
 

@@ -8,7 +8,7 @@
 
 use alloc::boxed::Box;
 
-use crate::util::{flush, mean_square, pow_to_db, time_coef, DbToLin};
+use crate::util::{ballistics, mean_square, one_pole, pow_to_db, scale, time_coef, DbToLin};
 use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
 
 const TARGET: usize = 0;
@@ -96,18 +96,14 @@ impl Filter for Leveler {
     fn process(&mut self, buf: &mut [f32]) {
         for frame in buf.chunks_exact_mut(self.channels) {
             let sq = mean_square(frame);
-            self.power = flush(sq + (self.power - sq) * self.window);
+            self.power = one_pole(self.power, sq, self.window);
             let level = pow_to_db(self.power);
 
             if level >= self.freeze {
                 let wanted = self.wanted(level);
-                let c = if wanted > self.gain { self.raise } else { self.lower };
-                self.gain = flush(wanted + (self.gain - wanted) * c);
+                self.gain = ballistics(self.gain, wanted, self.lower, self.raise);
             }
-            let g = self.gain_lin.get(self.gain);
-            for s in frame.iter_mut() {
-                *s = (*s as f64 * g) as f32;
-            }
+            scale(frame, self.gain_lin.get(self.gain));
         }
     }
 

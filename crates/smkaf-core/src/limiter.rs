@@ -46,6 +46,8 @@ struct Detector {
     hold: VecDeque<(u64, f64)>,
     release: f64,
     ring: Vec<f64>,
+    /// Write position in `ring`.
+    pos: usize,
     sum: f64,
 }
 
@@ -55,6 +57,7 @@ impl Detector {
             hold: VecDeque::with_capacity(capacity + 1),
             release: 1.0,
             ring: vec![1.0; capacity],
+            pos: 0,
             sum: 0.0,
         }
     }
@@ -63,6 +66,7 @@ impl Detector {
         self.hold.clear();
         self.release = 1.0;
         self.ring[..len].fill(1.0);
+        self.pos = 0;
         self.sum = len as f64;
     }
 
@@ -85,10 +89,11 @@ impl Detector {
             held + (self.release - held) * release_coef
         };
 
-        let pos = (n % len as u64) as usize;
-        self.sum += self.release - self.ring[pos];
-        self.ring[pos] = self.release;
-        if pos == len - 1 {
+        self.sum += self.release - self.ring[self.pos];
+        self.ring[self.pos] = self.release;
+        self.pos += 1;
+        if self.pos == len {
+            self.pos = 0;
             // Recompute regularly so rounding errors cannot accumulate.
             self.sum = self.ring[..len].iter().sum();
         }
@@ -120,6 +125,8 @@ pub struct Limiter {
     delay: Vec<f64>,
     /// Ceiling each delayed frame's gain was computed for.
     ceilings: Vec<f64>,
+    /// Frame position in the delay lines, `0..len - 1`.
+    slot: usize,
     frame: u64,
     meter: f64,
 }
@@ -137,6 +144,7 @@ impl Limiter {
             detector: Detector::new(capacity),
             delay: vec![0.0; capacity * channels],
             ceilings: vec![0.0; capacity],
+            slot: 0,
             frame: 0,
             meter: 0.0,
         }
@@ -179,7 +187,7 @@ impl Filter for Limiter {
             let input_gain = self.input_gain.next();
             let ceiling = self.ceiling.next();
             let n = self.frame;
-            let slot = if len > 1 { (n % (len as u64 - 1)) as usize * ch } else { 0 };
+            let slot = self.slot;
 
             let peak = peak(frame) * input_gain;
             let required = if peak > ceiling { ceiling / peak } else { 1.0 };
@@ -187,11 +195,12 @@ impl Filter for Limiter {
             if g < meter {
                 meter = g;
             }
-            let ceiling = delay_swap(&mut self.ceilings, len, slot / ch, ceiling);
+            let ceiling = delay_swap(&mut self.ceilings, len, slot, ceiling);
             for (c, s) in frame.iter_mut().enumerate() {
-                let delayed = delay_swap(&mut self.delay, len, slot + c, *s as f64 * input_gain);
+                let delayed = delay_swap(&mut self.delay, len, slot * ch + c, *s as f64 * input_gain);
                 *s = (delayed * g).clamp(-ceiling, ceiling) as f32;
             }
+            self.slot = if slot + 2 >= len { 0 } else { slot + 1 };
             self.frame += 1;
         }
         self.meter = lin_to_db(meter);
@@ -201,6 +210,7 @@ impl Filter for Limiter {
         self.delay.fill(0.0);
         self.ceilings.fill(self.ceiling.target());
         self.detector.reset(self.len);
+        self.slot = 0;
         self.frame = 0;
         self.meter = 0.0;
         self.input_gain.snap();

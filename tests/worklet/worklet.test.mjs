@@ -61,7 +61,7 @@ for (const [kind, f] of filters.entries()) {
       }
     }
   }
-  assert.ok(proc.port.messages.some((m) => m.type === 'meter'));
+  assert.equal(proc.port.messages.some((m) => m.type === 'meter'), f.meter !== null, `${f.name}: meter messages`);
   proc.dispose();
   assert.equal(proc.process([[]], [[new Float32Array(128)]], {}), false);
   console.log(`ok    worklet ${f.name}`);

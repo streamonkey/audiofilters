@@ -5,7 +5,9 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::util::{ballistics, db_to_lin, flush, lin_to_db, mean_square, peak, pow_to_db, time_coef, DbToLin, Smoother};
+use crate::util::{
+    ballistics, db_to_lin, lin_to_db, mean_square, one_pole, peak, pow_to_db, scale, time_coef, DbToLin, Smoother,
+};
 use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
 
 const THRESHOLD: usize = 0;
@@ -105,7 +107,7 @@ impl Compressor {
     #[inline]
     fn gain_db(&mut self, d: usize, x: f64, threshold: f64, ratio: f64, knee: f64) -> f64 {
         let level = if self.rms {
-            self.power[d] = flush(x + (self.power[d] - x) * self.rms_coef);
+            self.power[d] = one_pole(self.power[d], x, self.rms_coef);
             pow_to_db(self.power[d])
         } else {
             lin_to_db(x)
@@ -163,10 +165,7 @@ impl Filter for Compressor {
                 let x = if self.rms { mean_square(frame) } else { peak(frame) };
                 let g = self.gain_db(0, x, t, r, k);
                 meter = meter.min(g);
-                let gain = (1.0 - mix) + self.gain_lin[0].get(g + makeup) * mix;
-                for s in frame.iter_mut() {
-                    *s = (*s as f64 * gain) as f32;
-                }
+                scale(frame, (1.0 - mix) + self.gain_lin[0].get(g + makeup) * mix);
             } else {
                 for (c, s) in frame.iter_mut().enumerate() {
                     let x = *s as f64;

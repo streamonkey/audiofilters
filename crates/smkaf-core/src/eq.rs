@@ -5,11 +5,9 @@
 //! (`util::CONTROL_FRAMES`), the output gain per sample.
 
 use alloc::boxed::Box;
-use alloc::vec;
-use alloc::vec::Vec;
 use core::f64::consts::FRAC_1_SQRT_2;
 
-use crate::biquad::{Coefs, Shape, State};
+use crate::biquad::{Cascade, Coefs, Probe, Shape};
 use crate::util::{db_to_lin, lin_to_db, Smoother, CONTROL_FRAMES};
 use crate::{Filter, FilterDesc, GraphKind, ParamInfo, ParamKind};
 
@@ -67,13 +65,7 @@ const Q_BW4: [f64; 2] = [0.541_196_100_146_197, 1.306_562_964_876_376_5];
 
 fn section_coefs(fs: f64, v: impl Fn(usize) -> f64) -> [Coefs; SECTIONS] {
     let mut c = [Coefs::IDENTITY; SECTIONS];
-    let gain_section = |shape, f, q, g: f64| {
-        if g == 0.0 {
-            Coefs::IDENTITY
-        } else {
-            Coefs::new(shape, fs, f, q, g)
-        }
-    };
+    let gain_section = |shape, f, q, g| Coefs::with_gain(shape, fs, f, q, g);
 
     if v(HP_ENABLED) != 0.0 {
         if v(HP_SLOPE) == 0.0 {
@@ -101,10 +93,7 @@ pub struct Equalizer {
     /// All parameters except the output gain, which has its own smoother.
     params: [Smoother; OUTPUT],
     output: Smoother,
-    coefs: [Coefs; SECTIONS],
-    /// Sections that are not the identity, i.e. need processing.
-    active: [bool; SECTIONS],
-    states: Vec<[State; SECTIONS]>,
+    cascade: Cascade<SECTIONS>,
     countdown: u32,
     dirty: bool,
 }
@@ -117,9 +106,7 @@ impl Equalizer {
             channels,
             params: [Smoother::new(0.0, control_rate); OUTPUT],
             output: Smoother::new(1.0, fs),
-            coefs: [Coefs::IDENTITY; SECTIONS],
-            active: [false; SECTIONS],
-            states: vec![[State::default(); SECTIONS]; channels],
+            cascade: Cascade::new(channels),
             countdown: 0,
             dirty: true,
         }
@@ -132,15 +119,8 @@ impl Equalizer {
             *v = s.next();
             settled &= s.is_settled();
         }
-        self.coefs = section_coefs(self.fs, |i| values[i]);
-        // Bypassed sections keep no state, so re-enabling them starts clean.
-        for (k, c) in self.coefs.iter().enumerate() {
-            self.active[k] = *c != Coefs::IDENTITY;
-            if !self.active[k] {
-                for st in &mut self.states {
-                    st[k] = State::default();
-                }
-            }
+        for (k, c) in section_coefs(self.fs, |i| values[i]).into_iter().enumerate() {
+            self.cascade.set(k, c);
         }
         self.dirty = !settled;
     }
@@ -168,21 +148,13 @@ impl Filter for Equalizer {
                 if self.dirty {
                     self.update_coefs();
                 }
-                for st in self.states.iter_mut().flatten() {
-                    st.flush();
-                }
+                self.cascade.flush();
             }
             self.countdown -= 1;
 
             let gain = self.output.next();
-            for (s, state) in frame.iter_mut().zip(self.states.iter_mut()) {
-                let mut x = *s as f64;
-                for ((c, st), &on) in self.coefs.iter().zip(state.iter_mut()).zip(&self.active) {
-                    if on {
-                        x = st.tick(c, x);
-                    }
-                }
-                *s = (x * gain) as f32;
+            for (ch, s) in frame.iter_mut().enumerate() {
+                *s = (self.cascade.tick(ch, *s as f64) * gain) as f32;
             }
         }
     }
@@ -194,16 +166,15 @@ impl Filter for Equalizer {
         self.output.snap();
         self.update_coefs();
         self.countdown = 0;
-        for st in &mut self.states {
-            *st = [State::default(); SECTIONS];
-        }
+        self.cascade.clear();
     }
 
     fn graph(&self, x: f32) -> f32 {
         let coefs = section_coefs(self.fs, |i| self.params[i].target());
+        let probe = Probe::new(self.fs, x as f64);
         let mut db = lin_to_db(self.output.target());
         for c in coefs.iter().filter(|c| **c != Coefs::IDENTITY) {
-            db += c.response_db(self.fs, x as f64);
+            db += c.response_db_at(&probe);
         }
         db as f32
     }
@@ -211,6 +182,8 @@ impl Filter for Equalizer {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use super::*;
 
     #[test]

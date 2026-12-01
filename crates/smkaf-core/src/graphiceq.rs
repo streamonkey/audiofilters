@@ -16,10 +16,8 @@
 use core::cell::Cell;
 
 use alloc::boxed::Box;
-use alloc::vec;
-use alloc::vec::Vec;
 
-use crate::biquad::{Coefs, Probe, Shape, State};
+use crate::biquad::{Cascade, Coefs, Probe, Shape};
 use crate::util::{db_to_lin, lin_to_db, Smoother, CONTROL_FRAMES};
 use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
 
@@ -101,10 +99,7 @@ pub struct GraphicEq {
     /// Filter gains in dB, smoothed towards `solved`.
     gains: [Smoother; BANDS],
     output: Smoother,
-    coefs: [Coefs; BANDS],
-    /// Bands with a non-zero gain, i.e. that need processing.
-    on: [bool; BANDS],
-    states: Vec<[State; BANDS]>,
+    cascade: Cascade<BANDS>,
     countdown: u32,
     dirty: bool,
 }
@@ -123,20 +118,14 @@ impl GraphicEq {
             solved: Cell::new(None),
             gains: [Smoother::new(0.0, control_rate); BANDS],
             output: Smoother::new(1.0, fs),
-            coefs: [Coefs::IDENTITY; BANDS],
-            on: [false; BANDS],
-            states: vec![[State::default(); BANDS]; channels],
+            cascade: Cascade::new(channels),
             countdown: 0,
             dirty: true,
         }
     }
 
     fn band(&self, k: usize, gain_db: f64) -> Coefs {
-        if gain_db == 0.0 {
-            Coefs::IDENTITY
-        } else {
-            Coefs::new(Shape::Peaking, self.fs, self.centres[k], Q, gain_db)
-        }
+        Coefs::with_gain(Shape::Peaking, self.fs, self.centres[k], Q, gain_db)
     }
 
     /// Filter gains whose combined response hits every slider value at the
@@ -188,14 +177,7 @@ impl GraphicEq {
         for k in 0..self.active {
             let g = self.gains[k].next();
             settled &= self.gains[k].is_settled();
-            self.coefs[k] = self.band(k, g);
-            self.on[k] = g != 0.0;
-            if g == 0.0 {
-                // Bypassed bands keep no state, so re-enabling them starts clean.
-                for st in &mut self.states {
-                    st[k] = State::default();
-                }
-            }
+            self.cascade.set(k, self.band(k, g));
         }
         self.dirty = !settled;
     }
@@ -254,21 +236,13 @@ impl Filter for GraphicEq {
                 if self.dirty {
                     self.update_coefs();
                 }
-                for st in self.states.iter_mut().flatten() {
-                    st.flush();
-                }
+                self.cascade.flush();
             }
             self.countdown -= 1;
 
             let gain = self.output.next();
-            for (s, state) in frame.iter_mut().zip(self.states.iter_mut()) {
-                let mut x = *s as f64;
-                for ((c, st), &on) in self.coefs[..self.active].iter().zip(state.iter_mut()).zip(&self.on) {
-                    if on {
-                        x = st.tick(c, x);
-                    }
-                }
-                *s = (x * gain) as f32;
+            for (ch, s) in frame.iter_mut().enumerate() {
+                *s = (self.cascade.tick(ch, *s as f64) * gain) as f32;
             }
         }
     }
@@ -282,18 +256,17 @@ impl Filter for GraphicEq {
         self.output.snap();
         self.update_coefs();
         self.countdown = 0;
-        for st in &mut self.states {
-            *st = [State::default(); BANDS];
-        }
+        self.cascade.clear();
     }
 
     fn graph(&self, x: f32) -> f32 {
         let targets = self.targets();
+        let probe = Probe::new(self.fs, x as f64);
         let mut db = lin_to_db(self.output.target());
         for k in 0..self.active {
             let c = self.band(k, targets[k]);
             if c != Coefs::IDENTITY {
-                db += c.response_db(self.fs, x as f64);
+                db += c.response_db_at(&probe);
             }
         }
         db as f32
@@ -302,6 +275,8 @@ impl Filter for GraphicEq {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use super::*;
 
     fn eq_with(fs: f32, sliders: &[f32]) -> Box<dyn Filter> {

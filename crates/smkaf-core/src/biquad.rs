@@ -1,6 +1,8 @@
 //! Second-order IIR sections. Peaking filters use Vicanek's matched design,
 //! the other shapes the RBJ audio EQ cookbook.
 
+use alloc::vec;
+use alloc::vec::Vec;
 use core::f64::consts::PI;
 
 use crate::util::{db_to_lin, flush, lin_to_db};
@@ -25,6 +27,16 @@ pub struct Coefs {
 
 impl Coefs {
     pub const IDENTITY: Coefs = Coefs { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+
+    /// Like [`Coefs::new`], but a gain of exactly 0 dB gives the identity, so
+    /// the section can be skipped (for peaking and shelving shapes).
+    pub fn with_gain(shape: Shape, sample_rate: f64, freq: f64, q: f64, gain_db: f64) -> Self {
+        if gain_db == 0.0 {
+            Coefs::IDENTITY
+        } else {
+            Coefs::new(shape, sample_rate, freq, q, gain_db)
+        }
+    }
 
     pub fn new(shape: Shape, sample_rate: f64, freq: f64, q: f64, gain_db: f64) -> Self {
         let freq = freq.min(sample_rate * 0.49).max(1.0);
@@ -169,6 +181,52 @@ impl State {
     pub fn flush(&mut self) {
         self.z1 = flush(self.z1);
         self.z2 = flush(self.z2);
+    }
+}
+
+/// `N` biquad sections in series, with separate state per channel.
+/// Identity sections are skipped and keep no state, so re-enabling one
+/// starts clean.
+pub struct Cascade<const N: usize> {
+    coefs: [Coefs; N],
+    on: [bool; N],
+    states: Vec<[State; N]>,
+}
+
+impl<const N: usize> Cascade<N> {
+    pub fn new(channels: usize) -> Self {
+        Self { coefs: [Coefs::IDENTITY; N], on: [false; N], states: vec![[State::default(); N]; channels] }
+    }
+
+    pub fn set(&mut self, k: usize, c: Coefs) {
+        self.coefs[k] = c;
+        self.on[k] = c != Coefs::IDENTITY;
+        if !self.on[k] {
+            for st in &mut self.states {
+                st[k] = State::default();
+            }
+        }
+    }
+
+    /// Run one sample of channel `ch` through all active sections.
+    #[inline]
+    pub fn tick(&mut self, ch: usize, mut x: f64) -> f64 {
+        for ((c, st), &on) in self.coefs.iter().zip(self.states[ch].iter_mut()).zip(&self.on) {
+            if on {
+                x = st.tick(c, x);
+            }
+        }
+        x
+    }
+
+    /// See [`State::flush`]; call once per control period.
+    pub fn flush(&mut self) {
+        self.states.iter_mut().flatten().for_each(State::flush);
+    }
+
+    /// Clear all signal state.
+    pub fn clear(&mut self) {
+        self.states.fill([State::default(); N]);
     }
 }
 

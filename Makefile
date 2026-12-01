@@ -1,7 +1,7 @@
 # Run inside `nix develop`.
 FIXTURES := target/parity-fixtures
 
-.PHONY: all gst npm test test-rust test-js bench bench-native demo arch-src arch-docker clean
+.PHONY: all gst npm test test-rust test-js fixtures bench bench-native demo arch-src arch-docker clean
 
 all: gst npm
 
@@ -18,15 +18,17 @@ test: test-rust test-js
 test-rust:
 	cargo test --locked --workspace
 
-## native vs. wasm bit-exactness + worklet glue
-test-js: npm
+## native reference output for the parity test and the wasm benchmark
+fixtures:
 	cargo run --locked -q --release -p smkaf-tools -- fixtures $(FIXTURES)
+
+## native vs. wasm bit-exactness + worklet glue
+test-js: npm fixtures
 	node tests/parity/parity.mjs $(FIXTURES) npm/dist/smkaf.wasm
 	node tests/worklet/worklet.test.mjs npm/dist
 
 ## per-filter timings, native and wasm (same signal and parameter events)
-bench: bench-native npm
-	cargo run --locked -q --release -p smkaf-tools -- fixtures $(FIXTURES)
+bench: bench-native npm fixtures
 	node tests/bench/bench.mjs $(FIXTURES) npm/dist/smkaf.wasm
 
 bench-native:

@@ -6,8 +6,7 @@
 // output and meter values.
 //
 // usage: node tests/parity/parity.mjs <fixtures-dir> <smkaf.wasm>
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { load, readF32, run } from '../fixtures.mjs';
 
 const [dir, wasmPath] = process.argv.slice(2);
 if (!dir || !wasmPath) {
@@ -15,38 +14,16 @@ if (!dir || !wasmPath) {
   process.exit(2);
 }
 
-const readF32 = (name) => {
-  const b = readFileSync(join(dir, name));
-  return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
-};
-
-const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-const input = readF32('input.f32');
-const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
-const ex = instance.exports;
-const { rate, channels: ch, block, blocks } = manifest;
+const fixtures = await load(dir, wasmPath);
+const { manifest, input } = fixtures;
+const ch = manifest.channels;
 
 let failed = 0;
 for (const f of manifest.filters) {
-  const expected = readF32(`${f.name}.expected.f32`);
-  const expectedMeter = readF32(`${f.name}.meter.f32`);
+  const expected = readF32(dir, `${f.name}.expected.f32`);
+  const expectedMeter = readF32(dir, `${f.name}.meter.f32`);
   const output = new Float32Array(input.length);
-  const meter = new Float32Array(blocks);
-
-  const h = ex.smkaf_new(f.kind, rate, ch);
-  let next = 0;
-  for (let b = 0; b < blocks; b++) {
-    while (next < f.events.length && f.events[next][0] === b) {
-      const [, p, v] = f.events[next++];
-      ex.smkaf_set_param(h, p, v);
-    }
-    const io = new Float32Array(ex.memory.buffer, ex.smkaf_buffer(h), block * ch);
-    io.set(input.subarray(b * block * ch, (b + 1) * block * ch));
-    ex.smkaf_process(h, block);
-    output.set(new Float32Array(ex.memory.buffer, ex.smkaf_buffer(h), block * ch), b * block * ch);
-    meter[b] = ex.smkaf_meter(h);
-  }
-  ex.smkaf_free(h);
+  const meter = run(fixtures, f.kind, f.events, output);
 
   const a = new Uint32Array(output.buffer);
   const e = new Uint32Array(expected.buffer, expected.byteOffset, expected.length);

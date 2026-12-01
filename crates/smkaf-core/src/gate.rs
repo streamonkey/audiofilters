@@ -4,7 +4,7 @@
 
 use alloc::boxed::Box;
 
-use crate::util::{ballistics, db_to_lin, flush, peak, time_coef, DbToLin};
+use crate::util::{ballistics, db_to_lin, flush, peak, scale, time_coef, DbToLin};
 use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
 
 const THRESHOLD: usize = 0;
@@ -78,6 +78,11 @@ impl Gate {
             gain_lin: DbToLin::new(),
         }
     }
+
+    fn update_levels(&mut self) {
+        self.open_level = db_to_lin(self.threshold);
+        self.close_level = db_to_lin(self.threshold - self.hysteresis);
+    }
 }
 
 impl Filter for Gate {
@@ -85,16 +90,20 @@ impl Filter for Gate {
         let Some(info) = PARAMS.get(index) else { return };
         let v = info.sanitize(value) as f64;
         match index {
-            THRESHOLD => self.threshold = v,
-            HYSTERESIS => self.hysteresis = v,
+            THRESHOLD => {
+                self.threshold = v;
+                self.update_levels();
+            }
+            HYSTERESIS => {
+                self.hysteresis = v;
+                self.update_levels();
+            }
             RANGE => self.range = v,
             ATTACK => self.attack = time_coef(v, self.fs),
             HOLD => self.hold_frames = (v * self.fs / 1000.0) as u32,
             RELEASE => self.release = time_coef(v, self.fs),
             _ => {}
         }
-        self.open_level = db_to_lin(self.threshold);
-        self.close_level = db_to_lin(self.threshold - self.hysteresis);
     }
 
     fn process(&mut self, buf: &mut [f32]) {
@@ -118,10 +127,7 @@ impl Filter for Gate {
             let target = if self.open { 0.0 } else { self.range };
             // A falling gain means the gate is closing, so that is the release.
             self.gain = ballistics(self.gain, target, self.release, self.attack);
-            let g = self.gain_lin.get(self.gain);
-            for s in frame.iter_mut() {
-                *s = (*s as f64 * g) as f32;
-            }
+            scale(frame, self.gain_lin.get(self.gain));
         }
     }
 

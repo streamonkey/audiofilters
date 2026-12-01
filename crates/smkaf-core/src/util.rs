@@ -69,6 +69,21 @@ pub fn mean_square(frame: &[f32]) -> f64 {
     sum / frame.len() as f64
 }
 
+/// Multiply an interleaved frame by `gain`.
+#[inline]
+pub fn scale(frame: &mut [f32], gain: f64) {
+    for s in frame {
+        *s = (*s as f64 * gain) as f32;
+    }
+}
+
+/// One step of a one-pole lowpass from `state` towards `target`, with
+/// [`flush`] applied.
+#[inline]
+pub fn one_pole(state: f64, target: f64, coef: f64) -> f64 {
+    flush(target + (state - target) * coef)
+}
+
 /// One-pole coefficient for a time constant in milliseconds.
 #[inline]
 pub fn time_coef(ms: f64, sample_rate: f64) -> f64 {
@@ -144,8 +159,7 @@ impl Smoother {
 /// the gain moves down (more reduction), `release` while it moves up.
 #[inline]
 pub fn ballistics(state: f64, target: f64, attack: f64, release: f64) -> f64 {
-    let c = if target < state { attack } else { release };
-    flush(target + (state - target) * c)
+    one_pole(state, target, if target < state { attack } else { release })
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 
 use alloc::boxed::Box;
 
-use crate::util::{db_to_lin, flush, time_coef, Smoother};
+use crate::util::{db_to_lin, one_pole, scale, time_coef, Smoother};
 use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
 
 const GAIN: usize = 0;
@@ -95,10 +95,7 @@ impl Filter for StereoTool {
     fn process(&mut self, buf: &mut [f32]) {
         if self.channels != 2 {
             for frame in buf.chunks_exact_mut(self.channels) {
-                let gain = self.gain.next();
-                for s in frame.iter_mut() {
-                    *s = (*s as f64 * gain) as f32;
-                }
+                scale(frame, self.gain.next());
             }
             return;
         }
@@ -126,9 +123,9 @@ impl Filter for StereoTool {
             l *= gain;
             r *= gain;
 
-            self.lr = flush(l * r + (self.lr - l * r) * c);
-            self.ll = flush(l * l + (self.ll - l * l) * c);
-            self.rr = flush(r * r + (self.rr - r * r) * c);
+            self.lr = one_pole(self.lr, l * r, c);
+            self.ll = one_pole(self.ll, l * l, c);
+            self.rr = one_pole(self.rr, r * r, c);
 
             frame[0] = l as f32;
             frame[1] = r as f32;

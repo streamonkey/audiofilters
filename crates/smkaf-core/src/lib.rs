@@ -175,15 +175,18 @@ pub static FILTERS: &[&FilterDesc] = &[
     &stereo::DESC,
 ];
 
-pub fn find(name: &str) -> Option<&'static FilterDesc> {
-    FILTERS.iter().copied().find(|d| d.name == name)
+/// Create a filter with all parameters at their defaults.
+pub fn create(desc: &FilterDesc, sample_rate: f32, channels: usize) -> Box<dyn Filter> {
+    create_with(desc, sample_rate, channels, &[])
 }
 
-/// Create a filter and apply all parameter defaults.
-pub fn create(desc: &FilterDesc, sample_rate: f32, channels: usize) -> Box<dyn Filter> {
+/// Create a filter with the given parameter values (in [`FilterDesc::params`]
+/// order); parameters beyond `values` get their defaults. The filter starts
+/// at these values instead of smoothing towards them.
+pub fn create_with(desc: &FilterDesc, sample_rate: f32, channels: usize, values: &[f32]) -> Box<dyn Filter> {
     let mut f = (desc.new)(sample_rate, channels.max(1));
     for (i, p) in desc.params.iter().enumerate() {
-        f.set_param(i, p.default);
+        f.set_param(i, values.get(i).copied().unwrap_or(p.default));
     }
     f.reset();
     f
