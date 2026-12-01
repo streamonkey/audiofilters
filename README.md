@@ -1,52 +1,47 @@
 # smkaf — streaMonkey audio filters
 
-A collection of audio filters for radio and playout use. The same Rust DSP code
-runs in two places:
-
-- **GStreamer**: plugin `smkaf`, shipped as the Arch package `gst-plugin-smkaf`
-- **Browser**: npm package `@streamonkey/audiofilters` (WebAssembly + AudioWorklet)
-
-Both builds produce **bit-identical output** for the same input and parameter
-changes. CI checks this on every run.
+Audio filters for radio and playout. The same Rust DSP code runs as a
+**GStreamer** plugin (`smkaf`, Arch package `gst-plugin-smkaf`) and in the
+**browser** (npm `@streamonkey/audiofilters`, WebAssembly + AudioWorklet), with
+bit-identical output on both.
 
 | Filter | GStreamer element | What it does | Meter |
 |---|---|---|---|
-| `compressor` | `smkafcompressor` | Soft-knee feed-forward compressor: peak/RMS detector, stereo link, dry/wet mix | gain reduction (dB) |
-| `limiter` | `smkaflimiter` | Look-ahead brickwall limiter, always stereo-linked (never exceeds the ceiling, latency is reported) | gain reduction (dB) |
+| `compressor` | `smkafcompressor` | Soft-knee compressor: peak/RMS, stereo link, dry/wet mix | gain reduction (dB) |
+| `limiter` | `smkaflimiter` | Look-ahead brickwall limiter, stereo-linked | gain reduction (dB) |
 | `gate` | `smkafgate` | Noise gate with hysteresis, hold and range | gain (dB) |
 | `eq` | `smkafeq` | High-pass 12/24 dB/oct, low shelf, 3 peaking bands, high shelf, low-pass | – |
-| `graphiceq` | `smkafgraphiceq` | 20-band graphic EQ (22 Hz–16 kHz, ±12 dB); filter gains are solved so the curve passes through the sliders | – |
-| `deesser` | `smkafdeesser` | Split-band or wideband de-esser, with a sidechain listen mode | gain reduction (dB) |
-| `leveler` | `smkafleveler` | Slow AGC towards a target level; freezes its gain during pauses | gain (dB) |
+| `graphiceq` | `smkafgraphiceq` | 20-band graphic EQ (22 Hz–16 kHz, ±12 dB), curve passes through the sliders | – |
+| `deesser` | `smkafdeesser` | Split-band or wideband de-esser, sidechain listen | gain reduction (dB) |
+| `leveler` | `smkafleveler` | Slow AGC towards a target level, holds during pauses | gain (dB) |
 | `stereo` | `smkafstereo` | Gain, width, balance, mono, channel swap, polarity | phase correlation |
 
 ## Layout
 
 ```text
 flake.nix                    dev shell (Rust + wasm32, GStreamer, Node, binaryen)
-crates/smkaf-core/           #![no_std] DSP, one module per filter + parameter metadata
-crates/gst-plugin-smkaf/     GStreamer plugin (libgstsmkaf.so), elements generated from the metadata
-crates/smkaf-wasm/           raw extern "C" wasm ABI (no wasm-bindgen, no imports)
-crates/smkaf-tools/          metadata export (for npm), native parity fixtures, native benchmark
-npm/                         @streamonkey/audiofilters: TS API, worklet, build script
-demo/                        Vite playground for trying the filters in the browser (testing only)
-packaging/arch/              PKGBUILD, source tarball script, container build
-packaging/nix/               Nix package (flake output and overlay)
-tests/                       native-vs-wasm parity test, worklet glue test, wasm benchmark
+crates/smkaf-core/           DSP (no_std), one module per filter + parameter metadata
+crates/gst-plugin-smkaf/     GStreamer plugin, elements generated from the metadata
+crates/smkaf-wasm/           wasm ABI for the AudioWorklet
+crates/smkaf-tools/          metadata export, parity fixtures, native benchmark
+npm/                         npm package: TS API, worklet, build script
+demo/                        browser playground (testing only)
+packaging/                   Arch PKGBUILD, Nix package
+tests/                       native-vs-wasm parity, worklet test, wasm benchmark
 ```
 
 ## Development
 
 ```sh
 nix develop          # or: direnv with "use flake"
-make test            # Rust unit + GStreamer harness tests, wasm parity, worklet test
+make test            # all tests, including native-vs-wasm parity
 make gst             # target/release/libgstsmkaf.so
 make npm             # npm/dist
 make demo            # playground at http://localhost:5173
-make bench           # per-filter ns/frame, native and wasm (bench-native: native only)
+make bench           # ns/frame per filter, native and wasm
 ```
 
-Inside a git repository, Nix only sees files that are tracked or staged.
+Nix only sees files that are tracked or staged in git.
 
 ### GStreamer
 
@@ -61,15 +56,13 @@ gst-launch-1.0 filesrc location=in.wav ! wavparse ! audioconvert \
   ! audioconvert ! autoaudiosink
 ```
 
-Elements accept interleaved `F32LE` at any sample rate and channel count.
-`smkaflimiter` delays the audio by its look-ahead. As in `scaletempo`, it
-drops the look-ahead's start-up silence, stamps output with the time of the
-audio it contains (input time minus latency) and reports the latency through
-the latency query. It also pushes the held-back tail out at EOS, so offline
-output is sample-aligned with the input and has the same length.
-Floats and booleans are controllable (`GstController`) and can be changed
-while playing. Choice parameters are strings, for example `detector=rms` or
-`hp-slope=12db`. Meters are read-only properties, updated once per buffer.
+- Input/output: interleaved `F32LE`, any sample rate and channel count.
+- Parameters can be changed while playing. Choices are strings
+  (`detector=rms`, `hp-slope=12db`). Meters are read-only properties, updated
+  per buffer.
+- `smkaflimiter` reports its look-ahead as latency. Output is timestamped and
+  trimmed so it stays sample-aligned with the input, and the tail is flushed
+  at EOS.
 
 ### Browser
 
@@ -88,15 +81,10 @@ const curve = comp.graph([-60, -40, -20, 0]); // static curve, same code as the 
 comp.param('threshold');                     // the AudioParam, for automation
 ```
 
-Each filter is a k-rate `AudioWorkletNode` whose parameters are `AudioParam`s.
-`graph()` is computed by a main-thread instance of the wasm module and follows
-values set through `set()`. It does not follow AudioParam automation.
-
-The package locates `worklet.js` and `smkaf.wasm` with
-`new URL('./…', import.meta.url)`, which Vite 8 handles without any
-configuration, in dev mode (including dependency pre-bundling) and in
-production builds. `AudioFilters.load()` also accepts `wasmUrl` / `workletUrl`
-to override the locations.
+`graph()` follows values set with `set()`, not AudioParam automation.
+`worklet.js` and `smkaf.wasm` are found via `import.meta.url` (works in Vite
+without configuration); pass `wasmUrl` / `workletUrl` to `AudioFilters.load()`
+to override.
 
 ## Releasing
 
@@ -105,10 +93,8 @@ scripts/set-version.sh 0.2.0   # Cargo workspace, npm/package.json, PKGBUILD
 git commit -am 'Release 0.2.0' && git tag v0.2.0 && git push --tags
 ```
 
-A `vX.Y.Z` tag runs the release workflow. It checks that the tag matches all
-version fields, publishes `@streamonkey/audiofilters` to npmjs.com (repository
-secret `NPM_TOKEN`), builds the Arch package and creates a GitHub release with
-the package attached.
+The tag runs the release workflow: it builds the Arch package, publishes to
+npm (secret `NPM_TOKEN`) and creates a GitHub release with the package.
 
 ### Arch package
 
@@ -117,18 +103,10 @@ make arch-src                 # packaging/arch/smkaf-<version>.tar.gz
 cd packaging/arch && makepkg  # gst-plugin-smkaf-<version>-1-x86_64.pkg.tar.zst
 ```
 
-Or build it in a clean `archlinux:base-devel` container, which also installs
-the package and checks that `gst-inspect-1.0 smkaf` finds the plugin:
+`make arch-docker` (or `DOCKER=podman make arch-docker`) builds and
+smoke-tests it in a clean container instead.
 
-```sh
-make arch-docker              # DOCKER=podman make arch-docker works too
-```
-
-This installs `/usr/lib/gstreamer-1.0/libgstsmkaf.so`.
-
-Every GitHub release has the package attached, so an Arch-based Docker image
-(in any CI) installs it with one line. `pacman -U` pulls the dependencies from
-the Arch repositories:
+In an Arch-based Docker image, install it from the GitHub release:
 
 ```dockerfile
 FROM archlinux:base
@@ -138,20 +116,18 @@ RUN pacman -Syu --noconfirm \
  && pacman -Scc --noconfirm
 ```
 
-Keep the `-Syu`: the package is built against the Arch repositories at release
-time, and Arch does not support partial upgrades.
+Keep the `-Syu`: Arch does not support partial upgrades.
 
 ### NixOS
 
-The flake provides the plugin as `packages.<system>.gst-plugin-smkaf` and as
-`overlays.default`:
+The flake provides `packages.<system>.gst-plugin-smkaf` and `overlays.default`:
 
 ```sh
 nix build .#gst-plugin-smkaf
 GST_PLUGIN_PATH=$PWD/result/lib/gstreamer-1.0 gst-inspect-1.0 smkaf
 ```
 
-System-wide, in a flake-based NixOS configuration:
+System-wide:
 
 ```nix
 inputs.smkaf.url = "github:streamonkey/audiofilters";
@@ -161,30 +137,25 @@ nixpkgs.overlays = [ inputs.smkaf.overlays.default ];
 environment.systemPackages = [ pkgs.gst-plugin-smkaf ];
 ```
 
-NixOS adds `/run/current-system/sw/lib/gstreamer-1.0` to
-`GST_PLUGIN_SYSTEM_PATH_1_0`, so GStreamer applications find the elements
-after a re-login.
+GStreamer applications find the elements after a re-login.
 
 ## Adding a filter
 
-1. Add `crates/smkaf-core/src/<name>.rs` with `PARAMS`, `DESC` and an
-   implementation of `Filter`. Use `compressor.rs` as the template, and add
-   unit tests.
-2. Register it: `pub mod` and add it to `FILTERS` in `lib.rs`.
+1. Add `crates/smkaf-core/src/<name>.rs` with `PARAMS`, `DESC`, an
+   `impl Filter` and unit tests (`compressor.rs` is a good template).
+2. Add it to `pub mod` and `FILTERS` in `lib.rs`.
 3. Add one line to `filter_elements!` in `crates/gst-plugin-smkaf/src/lib.rs`.
 
-Everything else follows from the metadata: GStreamer properties, wasm dispatch,
-AudioParams, TypeScript types, the playground UI and the parity tests.
+GStreamer properties, wasm dispatch, TypeScript types, the playground and the
+parity tests all follow from the metadata.
 
-### Rules for `smkaf-core`, which keep native and wasm identical
+To keep native and wasm identical in `smkaf-core`:
 
-- All math functions go through `libm` (`libm::exp`, not `f64::exp`).
-- No SIMD, no `mul_add`, no fast-math.
-- Smooth parameter changes per sample inside the filter. When a filter needs
-  a control rate, count it inside the filter (see `eq.rs`), never per
-  `process()` call. Then the GStreamer buffer size and the 128-frame worklet
-  quantum cannot change the result.
-- Flush recursive state that decays towards zero (`util::flush`).
+- all math through `libm` (`libm::exp`, not `f64::exp`); no SIMD, `mul_add`
+  or fast-math
+- smoothing and control-rate counters live inside the filter, never per
+  `process()` call, so the block size cannot change the result
+- flush recursive state (`util::flush`, `biquad::State::flush`)
 
 ## License
 
