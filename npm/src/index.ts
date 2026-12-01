@@ -44,6 +44,122 @@ export interface CreateOptions<N extends FilterName> {
   params?: Partial<Record<ParamName<N>, ParamValue>>;
 }
 
+/** One filter of a chain: its name and the parameters that differ from the default. */
+export type ChainEntry = {
+  [N in FilterName]: { filter: N; params?: Partial<Record<ParamName<N>, ParamValue>> };
+}[FilterName];
+
+export interface FilterChain {
+  /** Connect the source here. */
+  readonly input: AudioNode;
+  /** Connect this to the destination. */
+  readonly output: AudioNode;
+  readonly nodes: FilterNode<FilterName>[];
+  /** The chain description with the current values, see {@link parseChain}. */
+  toString(): string;
+  dispose(): void;
+}
+
+/**
+ * Parse a chain description: a GStreamer launch line of smkaf elements, e.g.
+ * `smkafeq hp-freq=80 hp-slope=12db ! smkafcompressor detector=rms`, as
+ * written by {@link FilterChain.toString}. GStreamer reads the same string
+ * (`gst-launch-1.0`, `gst_parse_bin_from_description`). `name=` is ignored;
+ * anything else that is not an smkaf element or parameter is an error.
+ */
+export function parseChain(description: string): ChainEntry[] {
+  if (!description.trim()) return [];
+  return description.split('!').map((element) => {
+    const [factory = '', ...props] = element.trim().split(/\s+/);
+    const meta = FILTERS.find((f) => `smkaf${f.name}` === factory);
+    if (!meta) throw new Error(`not an smkaf element: ${factory || '(empty)'}`);
+    const params: Record<string, ParamValue> = {};
+    for (const prop of props) {
+      const eq = prop.indexOf('=');
+      const key = prop.slice(0, eq);
+      const value = prop.slice(eq + 1).replace(/^"(.*)"$/, '$1');
+      if (key === 'name') continue;
+      const p = (meta.params as readonly ParamInfo[]).find((p) => p.name === key);
+      if (eq < 0 || !p) throw new Error(`${factory} has no parameter ${eq < 0 ? prop : key}`);
+      const v = parseValue(p, value);
+      if (v === undefined) {
+        const allowed = p.kind === 'float' ? `${p.min} to ${p.max}` : p.kind === 'bool' ? 'true or false' : p.options!.join(', ');
+        throw new Error(`${factory}: invalid value ${value} for ${key} (${allowed})`);
+      }
+      params[key] = v;
+    }
+    return { filter: meta.name, params } as ChainEntry;
+  });
+}
+
+/**
+ * Write a chain description from plain objects, the counterpart of
+ * {@link parseChain}:
+ *
+ * ```ts
+ * formatChain([{ filter: 'eq', params: { 'hp-freq': 80 } }, { filter: 'limiter' }]);
+ * // 'smkafeq hp-freq=80 ! smkaflimiter'
+ * ```
+ *
+ * Values are checked and clamped like in {@link FilterNode.set}.
+ */
+export function formatChain(chain: readonly ChainEntry[]): string {
+  return chain
+    .map(({ filter, params = {} }) => {
+      const meta = FILTERS.find((f) => f.name === filter);
+      if (!meta) throw new Error(`unknown filter ${filter}`);
+      const infos = meta.params as readonly ParamInfo[];
+      const props = Object.entries(params).map(([key, value]) => {
+        const p = infos.find((p) => p.name === key);
+        if (!p) throw new Error(`${filter} has no parameter ${key}`);
+        return formatProp(p, toNumber(p, value as ParamValue));
+      });
+      return [`smkaf${filter}`, ...props].join(' ');
+    })
+    .join(' ! ');
+}
+
+/** Only values GStreamer reads the same way: it ignores out-of-range floats
+ *  (the filter would run at the default) and rejects `Infinity`, `0b...` etc. */
+function parseValue(p: ParamInfo, value: string): ParamValue | undefined {
+  if (p.kind === 'choice') return p.options?.includes(value) ? value : undefined;
+  if (p.kind === 'bool') {
+    const v = value.toLowerCase();
+    return ['true', 'yes', 't', '1'].includes(v) ? true : ['false', 'no', 'f', '0'].includes(v) ? false : undefined;
+  }
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(value)) return undefined;
+  const n = Math.fround(Number(value));
+  return n >= p.min && n <= p.max ? n : undefined;
+}
+
+/** Convert to the number the filter uses, like `ParamInfo::sanitize` in Rust: NaN becomes the
+ *  default, then clamped, and rounded for booleans and choices. Choices may be given by name. */
+function toNumber(p: ParamInfo, value: ParamValue): number {
+  if (typeof value === 'string') {
+    const o = p.options?.indexOf(value) ?? -1;
+    if (o < 0) throw new Error(`invalid value ${value} for ${p.name}`);
+    return o;
+  }
+  const n = Number(value);
+  const v = Number.isNaN(n) ? p.default : Math.min(p.max, Math.max(p.min, n));
+  return p.kind === 'float' ? v : Math.round(v);
+}
+
+/** `name=value` as GStreamer reads it; `v` as returned by {@link toNumber}. */
+function formatProp(p: ParamInfo, v: number): string {
+  const value = p.kind === 'bool' ? String(v !== 0) : p.kind === 'choice' ? p.options![v] : formatFloat(Math.fround(v));
+  return `${p.name}=${value}`;
+}
+
+/** Shortest decimal that reads back as the same f32 (sliders produce values like 79.99999237). */
+function formatFloat(v: number): string {
+  for (let digits = 1; digits <= 9; digits++) {
+    const s = String(Number(v.toPrecision(digits)));
+    if (Math.fround(Number(s)) === v) return s;
+  }
+  return String(v);
+}
+
 const worklets = new WeakMap<BaseAudioContext, Promise<void>>();
 
 async function compile(url: string | URL): Promise<WebAssembly.Module> {
@@ -94,6 +210,32 @@ export class AudioFilters {
     if (kind < 0) throw new Error(`unknown filter ${name}`);
     return new FilterNode<N>(this.context, this.module, this.mirror, kind, options);
   }
+
+  /** Create the filters of a chain description (see {@link parseChain}), connected in series. */
+  createChain(description: string, options: { channels?: number } = {}): FilterChain {
+    const chain = parseChain(description);
+    const input = new GainNode(this.context);
+    const output = new GainNode(this.context);
+    const nodes: FilterNode<FilterName>[] = [];
+    try {
+      for (const e of chain) nodes.push(this.create(e.filter, { ...options, params: e.params }));
+    } catch (err) {
+      for (const n of nodes) n.dispose();
+      throw err;
+    }
+    nodes.reduce<AudioNode>((prev, n) => prev.connect(n.node), input).connect(output);
+    return {
+      input,
+      output,
+      nodes,
+      toString: () => nodes.join(' ! '),
+      dispose() {
+        for (const n of nodes) n.dispose();
+        input.disconnect();
+        output.disconnect();
+      },
+    };
+  }
 }
 
 export class FilterNode<N extends FilterName> {
@@ -109,7 +251,7 @@ export class FilterNode<N extends FilterName> {
   readonly ready: Promise<void>;
 
   private readonly params: readonly ParamInfo[];
-  private readonly values: Float32Array;
+  private readonly current: Float32Array;
   private mirrorHandle: number;
   private rejectReady!: (err: Error) => void;
 
@@ -124,13 +266,13 @@ export class FilterNode<N extends FilterName> {
     this.meta = FILTERS[kind] as unknown as FilterMeta<N>;
     this.params = FILTERS[kind].params as readonly ParamInfo[];
     this.channels = options.channels ?? 2;
-    this.values = Float32Array.from(this.params, (p) => p.default);
+    this.current = Float32Array.from(this.params, (p) => p.default);
 
     const parameterData: Record<string, number> = {};
     for (const [name, value] of Object.entries(options.params ?? {})) {
       const i = this.index(name);
-      this.values[i] = this.toNumber(i, value as ParamValue);
-      parameterData[name] = this.values[i];
+      this.current[i] = toNumber(this.params[i], value as ParamValue);
+      parameterData[name] = this.current[i];
     }
 
     this.node = new AudioWorkletNode(context, `smkaf-${this.meta.name}`, {
@@ -162,7 +304,7 @@ export class FilterNode<N extends FilterName> {
     });
 
     this.mirrorHandle = mirror.smkaf_new(kind, context.sampleRate, this.channels);
-    this.values.forEach((v, i) => mirror.smkaf_set_param(this.mirrorHandle, i, v));
+    this.current.forEach((v, i) => mirror.smkaf_set_param(this.mirrorHandle, i, v));
   }
 
   /** The AudioParam of a parameter, for automation. */
@@ -175,20 +317,36 @@ export class FilterNode<N extends FilterName> {
   set(name: ParamName<N>, value: ParamValue): void {
     const handle = this.handle();
     const i = this.index(name);
-    const v = this.toNumber(i, value);
-    this.values[i] = v;
+    const v = toNumber(this.params[i], value);
+    this.current[i] = v;
     this.param(name).value = v;
     this.mirror.smkaf_set_param(handle, i, v);
   }
 
   /** Current value as number (booleans 0/1, choices as index). */
   get(name: ParamName<N>): number {
-    return this.values[this.index(name)];
+    return this.current[this.index(name)];
   }
 
   /** Current value of a choice parameter as option name. */
   getChoice(name: ParamName<N>): string | undefined {
     return this.params[this.index(name)].options?.[this.get(name)];
+  }
+
+  /** All current values: floats as numbers, booleans as booleans, choices as option names. */
+  values(): Record<ParamName<N>, ParamValue> {
+    const out: Record<string, ParamValue> = {};
+    this.params.forEach((p, i) => {
+      const v = this.current[i];
+      out[p.name] = p.kind === 'bool' ? v !== 0 : p.kind === 'choice' ? p.options![v] : v;
+    });
+    return out as Record<ParamName<N>, ParamValue>;
+  }
+
+  /** This filter as GStreamer element with the parameters that differ from their default (see {@link parseChain}). */
+  toString(): string {
+    const props = this.params.filter((p, i) => this.current[i] !== Math.fround(p.default));
+    return [`smkaf${this.meta.name}`, ...props.map((p) => formatProp(p, this.current[this.index(p.name)]))].join(' ');
   }
 
   /**
@@ -229,19 +387,5 @@ export class FilterNode<N extends FilterName> {
     const i = this.params.findIndex((p) => p.name === name);
     if (i < 0) throw new Error(`${this.meta.name} has no parameter ${name}`);
     return i;
-  }
-
-  /** Convert to the number the filter uses, like `ParamInfo::sanitize` in Rust: NaN becomes the
-   *  default, then clamped, and rounded for booleans and choices. */
-  private toNumber(i: number, value: ParamValue): number {
-    const p = this.params[i];
-    if (typeof value === 'string') {
-      const o = p.options?.indexOf(value) ?? -1;
-      if (o < 0) throw new Error(`invalid value ${value} for ${p.name}`);
-      return o;
-    }
-    const n = Number(value);
-    const v = Number.isNaN(n) ? p.default : Math.min(p.max, Math.max(p.min, n));
-    return p.kind === 'float' ? v : Math.round(v);
   }
 }

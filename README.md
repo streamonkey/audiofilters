@@ -64,10 +64,30 @@ gst-launch-1.0 filesrc location=in.wav ! wavparse ! audioconvert \
   trimmed so it stays sample-aligned with the input, and the tail is flushed
   at EOS.
 
+### Chains
+
+A chain configured in the browser is passed around as a `gst-launch` line of
+smkaf elements (the playground shows it, the npm package writes and reads
+it):
+
+```text
+smkafeq hp-freq=80 band3-gain=1.5 ! smkafcompressor threshold=-24 detector=rms ! smkaflimiter ceiling=-1
+```
+
+Only parameters that differ from their default are written. Use it as is:
+
+```sh
+gst-launch-1.0 … ! audioconvert ! smkafeq hp-freq=80 band3-gain=1.5 ! … ! smkaflimiter ceiling=-1 ! audioconvert ! …
+```
+
+or in an application with `gst_parse_bin_from_description(chain, TRUE, &err)`,
+which gives a bin with ghost pads. Add `name=…` to an element to look it up
+for its meter; the npm package ignores `name`.
+
 ### Browser
 
 ```ts
-import { AudioFilters } from '@streamonkey/audiofilters';
+import { AudioFilters, formatChain, parseChain } from '@streamonkey/audiofilters';
 
 const ctx = new AudioContext();
 const filters = await AudioFilters.load(ctx);
@@ -79,6 +99,14 @@ comp.set('detector', 'rms');                 // parameter names and values are t
 comp.onmeter = (gr) => console.log(gr);      // gain reduction in dB, about every 10 ms
 const curve = comp.graph([-60, -40, -20, 0]); // static curve, same code as the audio path
 comp.param('threshold');                     // the AudioParam, for automation
+
+// a chain description (see Chains above), connected in series
+const chain = filters.createChain('smkafeq hp-freq=80 ! smkaflimiter ceiling=-1');
+source.connect(chain.input);
+chain.output.connect(ctx.destination);
+String(chain);                               // the description with the current values
+formatChain([{ filter: 'eq', params: { 'hp-freq': 80 } }]);  // 'smkafeq hp-freq=80'
+parseChain('smkafeq hp-freq=80');            // [{ filter: 'eq', params: { 'hp-freq': 80 } }]
 ```
 
 `graph()` follows values set with `set()`, not AudioParam automation.

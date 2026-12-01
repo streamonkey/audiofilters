@@ -34,6 +34,9 @@ recreated in a GStreamer pipeline from the saved parameter values. So:
   and draining at EOS.
 - `npm/src`: `index.ts` (TS API, main-thread wasm "mirror" instance for
   `graph()`), `worklet.js` (one processor class per filter, k-rate params).
+- Chains travel as a `gst-launch` line of smkaf elements (`smkafeq hp-freq=80
+  ! smkaflimiter`); GStreamer parses it natively, the npm package has
+  `parseChain`/`formatChain`/`createChain` for this linear subset only.
 - `gstreamer/` is a git submodule of upstream GStreamer for reference only.
   Ignore it in reviews and searches.
 

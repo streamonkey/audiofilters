@@ -22,10 +22,11 @@ test-rust:
 fixtures:
 	cargo run --locked -q --release -p smkaf-tools -- fixtures $(FIXTURES)
 
-## native vs. wasm bit-exactness + worklet glue
+## native vs. wasm bit-exactness, worklet glue, chain descriptions
 test-js: npm fixtures
 	node tests/parity/parity.mjs $(FIXTURES) npm/dist/smkaf.wasm
 	node tests/worklet/worklet.test.mjs npm/dist
+	node tests/api/chain.test.mjs npm/dist
 
 ## per-filter timings, native and wasm (same signal and parameter events)
 bench: bench-native npm fixtures
