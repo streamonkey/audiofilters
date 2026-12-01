@@ -15,7 +15,9 @@ jobs:
       - run: scripts/check-version.sh "$GITHUB_REF_NAME"
 
   npm:
-    needs: version
+    # After the Arch build, so a failing one does not leave a published npm
+    # version without a GitHub release.
+    needs: [version, arch]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
