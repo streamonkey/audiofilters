@@ -102,16 +102,14 @@ impl Compressor {
         }
     }
 
-    /// Update detector `d` with input `x` (the amplitude for the peak
-    /// detector, the power for RMS) and return its smoothed gain change in dB.
+    /// Update detector `d` with the input's amplitude and power and return
+    /// its smoothed gain change in dB. The RMS power is tracked in peak mode
+    /// too, so switching to RMS starts from the current level instead of
+    /// silence.
     #[inline]
-    fn gain_db(&mut self, d: usize, x: f64, threshold: f64, ratio: f64, knee: f64) -> f64 {
-        let level = if self.rms {
-            self.power[d] = one_pole(self.power[d], x, self.rms_coef);
-            pow_to_db(self.power[d])
-        } else {
-            lin_to_db(x)
-        };
+    fn gain_db(&mut self, d: usize, amp: f64, pow: f64, threshold: f64, ratio: f64, knee: f64) -> f64 {
+        self.power[d] = one_pole(self.power[d], pow, self.rms_coef);
+        let level = if self.rms { pow_to_db(self.power[d]) } else { lin_to_db(amp) };
         let target = gain_computer(level, threshold, ratio, knee) - level;
         self.gain[d] = ballistics(self.gain[d], target, self.attack, self.release);
         self.gain[d]
@@ -134,9 +132,10 @@ impl Filter for Compressor {
             STEREO_LINK => {
                 let link = v != 0.0;
                 if link && !self.link {
-                    // Continue from the channel with the most reduction.
+                    // Continue from the channel with the most reduction, and
+                    // with the mean power the linked RMS detector measures.
                     self.gain[0] = self.gain.iter().copied().fold(0.0, f64::min);
-                    self.power[0] = self.power.iter().copied().fold(0.0, f64::max);
+                    self.power[0] = self.power.iter().sum::<f64>() / self.power.len() as f64;
                 } else if !link && self.link {
                     let (gain, power) = (self.gain[0], self.power[0]);
                     self.gain.fill(gain);
@@ -158,18 +157,16 @@ impl Filter for Compressor {
             let makeup = self.makeup.next();
             let mix = self.mix.next();
 
-
             if self.link {
                 // The loudest channel (peak) or the mean power (RMS) drives one
                 // shared gain.
-                let x = if self.rms { mean_square(frame) } else { peak(frame) };
-                let g = self.gain_db(0, x, t, r, k);
+                let g = self.gain_db(0, peak(frame), mean_square(frame), t, r, k);
                 meter = meter.min(g);
                 scale(frame, (1.0 - mix) + self.gain_lin[0].get(g + makeup) * mix);
             } else {
                 for (c, s) in frame.iter_mut().enumerate() {
                     let x = *s as f64;
-                    let g = self.gain_db(c, if self.rms { x * x } else { libm::fabs(x) }, t, r, k);
+                    let g = self.gain_db(c, libm::fabs(x), x * x, t, r, k);
                     meter = meter.min(g);
                     let gain = (1.0 - mix) + self.gain_lin[c].get(g + makeup) * mix;
                     *s = (x * gain) as f32;
@@ -216,6 +213,27 @@ mod tests {
         assert!((lo - -23.0).abs() < 1e-12);
         let hi = gain_computer(-17.0, -20.0, 4.0, 6.0);
         assert!((hi - (-20.0 + 3.0 / 4.0)).abs() < 1e-12);
+    }
+
+    /// Switching detector or link on a steady signal must not pump.
+    #[test]
+    fn mode_switches_keep_gain() {
+        let mut c = crate::create(&DESC, 48000.0, 2);
+        c.set_param(THRESHOLD, -20.0);
+        c.set_param(KNEE, 0.0);
+        c.reset();
+        // DC at -8 dBFS on both channels: peak and RMS level agree, -17 dBFS out.
+        let mut steady = vec![db_to_lin(-8.0) as f32; 2 * 48000];
+        c.process(&mut steady);
+        for (param, value) in [(DETECTOR, 1.0), (STEREO_LINK, 0.0), (STEREO_LINK, 1.0), (DETECTOR, 0.0)] {
+            c.set_param(param, value);
+            let mut buf = vec![db_to_lin(-8.0) as f32; 2 * 4800];
+            c.process(&mut buf);
+            for s in &buf {
+                let out = lin_to_db(*s as f64);
+                assert!((out - -17.0).abs() < 0.01, "param {param} = {value}: {out}");
+            }
+        }
     }
 
     #[test]
