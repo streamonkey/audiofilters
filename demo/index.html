@@ -40,6 +40,16 @@
       <button id="clear" disabled>Clear</button>
     </section>
 
+    <section class="panel" id="chain-description">
+      <label for="description">GStreamer chain (bypassed filters are left out)</label>
+      <textarea id="description" rows="3" spellcheck="false"></textarea>
+      <div>
+        <button id="load" disabled>Load</button>
+        <button id="copy" disabled>Copy</button>
+        <output id="description-error"></output>
+      </div>
+    </section>
+
     <main id="chain"></main>
 
     <script type="module" src="/src/main.js"></script>

@@ -1,4 +1,4 @@
-import { AudioFilters, FILTERS } from '@streamonkey/audiofilters';
+import { AudioFilters, FILTERS, parseChain } from '@streamonkey/audiofilters';
 
 const $ = (id) => document.getElementById(id);
 const dbToGain = (db) => 10 ** (db / 20);
@@ -58,7 +58,7 @@ async function init() {
     return a;
   });
 
-  for (const id of ['source', 'add', 'preset', 'clear', 'bypass-all']) $(id).disabled = false;
+  for (const id of ['source', 'add', 'preset', 'clear', 'load', 'copy', 'bypass-all']) $(id).disabled = false;
   loadPreset();
   requestAnimationFrame(drawOutputMeter);
 }
@@ -75,6 +75,7 @@ function rewire() {
     }
   }
   prev.connect(chainOut);
+  showDescription();
 }
 
 $('bypass-all').onchange = rewire;
@@ -183,13 +184,29 @@ $('file').onchange = async (e) => {
 
 // ------------------------------------------------------------------ the chain
 
+const PRESET =
+  'smkafeq hp-freq=80 band3-gain=1.5 ! smkafleveler ! ' +
+  'smkafcompressor threshold=-24 ratio=3 attack=5 release=120 makeup=4 ! smkafdeesser ! ' +
+  'smkaflimiter ceiling=-1 input-gain=2';
+
 function loadPreset() {
+  loadChain(PRESET);
+}
+
+/** Replace the chain by a chain description (a gst-launch line of smkaf elements). */
+function loadChain(description) {
+  const entries = parseChain(description);
   clearChain();
-  addFilter('eq', { 'hp-freq': 80, 'band3-gain': 1.5 });
-  addFilter('leveler');
-  addFilter('compressor', { threshold: -24, ratio: 3, attack: 5, release: 120, makeup: 4 });
-  addFilter('deesser');
-  addFilter('limiter', { ceiling: -1, 'input-gain': 2 });
+  for (const e of entries) addFilter(e.filter, e.params);
+}
+
+/** Show the chain description of the filters that are not bypassed. */
+function showDescription() {
+  $('description').value = chain
+    .filter((c) => !c.bypass)
+    .map((c) => String(c.node))
+    .join(' ! ');
+  $('description-error').textContent = '';
 }
 
 function clearChain() {
@@ -204,6 +221,18 @@ function clearChain() {
 $('add').onclick = () => addFilter($('filter-kind').value);
 $('preset').onclick = loadPreset;
 $('clear').onclick = clearChain;
+
+$('load').onclick = () => {
+  try {
+    loadChain($('description').value);
+  } catch (err) {
+    $('description-error').textContent = err.message;
+  }
+};
+$('copy').onclick = () => navigator.clipboard.writeText($('description').value);
+// Parameter and bypass changes bubble up from the filter cards.
+$('chain').addEventListener('input', showDescription);
+$('chain').addEventListener('change', showDescription);
 
 function formatValue(p, v) {
   if (p.kind === 'bool') return v ? 'on' : 'off';

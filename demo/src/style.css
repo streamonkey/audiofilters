@@ -234,3 +234,21 @@ canvas {
     grid-template-columns: 90px 1fr 60px;
   }
 }
+
+#chain-description {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+#description {
+  font: 12px ui-monospace, monospace;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+#description-error {
+  color: #d33;
+  margin-left: 8px;
+}
