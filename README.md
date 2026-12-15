@@ -86,6 +86,12 @@ for its meter; the npm package ignores `name`.
 
 ### Browser
 
+The npm package is attached to each GitHub release (not on npmjs.com):
+
+```sh
+npm install https://github.com/streamonkey/audiofilters/releases/download/v0.1.0/audiofilters-0.1.0.tgz
+```
+
 ```ts
 import { AudioFilters, formatChain, parseChain } from 'audiofilters';
 
@@ -122,8 +128,8 @@ git commit -am 'Release 0.2.0' && git tag v0.2.0
 git push origin master v0.2.0   # --tags alone would not update master
 ```
 
-The tag runs the release workflow: it builds the Arch package, publishes to
-npm (secret `NPM_TOKEN`) and creates a GitHub release with the package.
+The tag runs the release workflow: it runs the tests, builds the npm tarball
+(`npm pack`) and the Arch package and creates a GitHub release with both.
 
 ### Arch package
 

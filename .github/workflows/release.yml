@@ -1,6 +1,6 @@
 # On a version tag (vX.Y.Z, created after running scripts/set-version.sh):
-# publish audiofilters to npmjs.com and create a GitHub release
-# with the Arch package attached.
+# create a GitHub release with the npm package tarball and the Arch package
+# attached.
 name: Release
 
 on:
@@ -15,19 +15,17 @@ jobs:
       - run: scripts/check-version.sh "$GITHUB_REF_NAME"
 
   npm:
-    # After the Arch build, so a failing one does not leave a published npm
-    # version without a GitHub release.
-    needs: [version, arch]
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
       - run: nix develop --command make test
-      - run: |
-          echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > npm/.npmrc
-          nix develop --command sh -c 'cd npm && npm publish'
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: nix develop --command sh -c 'cd npm && npm pack --pack-destination ..'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: audiofilters-*.tgz
 
   arch:
     needs: version
@@ -48,7 +46,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: arch-package
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes *.pkg.tar.zst
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes *.pkg.tar.zst audiofilters-*.tgz
         env:
           GH_TOKEN: ${{ github.token }}

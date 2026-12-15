@@ -2,6 +2,7 @@
 /result
 node_modules/
 /npm/dist/
+/audiofilters-*.tgz
 /npm/src/generated.ts
 /demo/dist/
 /packaging/arch/*.tar.gz
