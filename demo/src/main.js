@@ -1,4 +1,4 @@
-import { AudioFilters, FILTERS, parseChain } from '@streamonkey/audiofilters';
+import { AudioFilters, FILTERS, parseChain } from 'audiofilters';
 
 const $ = (id) => document.getElementById(id);
 const dbToGain = (db) => 10 ** (db / 20);
@@ -13,7 +13,7 @@ let analysers = [];
 let source = null;
 let micStream = null;
 let fileBuffer = null;
-/** @type {{ node: import('@streamonkey/audiofilters').FilterNode<any>, bypass: boolean, el: HTMLElement, draw: () => void }[]} */
+/** @type {{ node: import('audiofilters').FilterNode<any>, bypass: boolean, el: HTMLElement, draw: () => void }[]} */
 const chain = [];
 
 for (const f of FILTERS) {

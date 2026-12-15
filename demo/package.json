@@ -8,7 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@streamonkey/audiofilters": "file:../npm"
+    "audiofilters": "file:../npm"
   },
   "devDependencies": {
     "vite": "8.3.4"

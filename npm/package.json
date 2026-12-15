@@ -1,5 +1,5 @@
 {
-  "name": "@streamonkey/audiofilters",
+  "name": "audiofilters",
   "version": "0.1.0",
   "description": "streaMonkey audio filters (compressor, limiter, gate, EQ, de-esser, leveler, stereo tool) as WebAudio AudioWorklet nodes backed by WebAssembly",
   "license": "MIT",
@@ -24,9 +24,6 @@
     "dist"
   ],
   "sideEffects": false,
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "prepack": "node scripts/build.mjs"

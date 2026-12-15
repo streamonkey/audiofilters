@@ -2,7 +2,7 @@
 
 Audio filters for radio and playout. The same Rust DSP code runs as a
 **GStreamer** plugin (`smkaf`, Arch package `gst-plugin-smkaf`) and in the
-**browser** (npm `@streamonkey/audiofilters`, WebAssembly + AudioWorklet), with
+**browser** (npm `audiofilters`, WebAssembly + AudioWorklet), with
 bit-identical output on both.
 
 | Filter | GStreamer element | What it does | Meter |
@@ -87,7 +87,7 @@ for its meter; the npm package ignores `name`.
 ### Browser
 
 ```ts
-import { AudioFilters, formatChain, parseChain } from '@streamonkey/audiofilters';
+import { AudioFilters, formatChain, parseChain } from 'audiofilters';
 
 const ctx = new AudioContext();
 const filters = await AudioFilters.load(ctx);

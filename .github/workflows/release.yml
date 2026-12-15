@@ -1,5 +1,5 @@
 # On a version tag (vX.Y.Z, created after running scripts/set-version.sh):
-# publish @streamonkey/audiofilters to npmjs.com and create a GitHub release
+# publish audiofilters to npmjs.com and create a GitHub release
 # with the Arch package attached.
 name: Release
 
