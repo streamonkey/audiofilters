@@ -118,7 +118,8 @@ to override.
 
 ```sh
 scripts/set-version.sh 0.2.0   # Cargo workspace, npm/package.json, PKGBUILD
-git commit -am 'Release 0.2.0' && git tag v0.2.0 && git push --tags
+git commit -am 'Release 0.2.0' && git tag v0.2.0
+git push origin master v0.2.0   # --tags alone would not update master
 ```
 
 The tag runs the release workflow: it builds the Arch package, publishes to
