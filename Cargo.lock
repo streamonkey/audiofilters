@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "gst-plugin-smkaf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "byte-slice-cast",
  "gst-plugin-version-helper",
@@ -605,21 +605,21 @@ checksum = "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
 
 [[package]]
 name = "smkaf-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "smkaf-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "smkaf-core",
 ]
 
 [[package]]
 name = "smkaf-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "smkaf-core",
 ]

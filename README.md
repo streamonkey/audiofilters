@@ -95,7 +95,7 @@ for its meter; the npm package ignores `name`.
 The npm package is attached to each GitHub release (not on npmjs.com):
 
 ```sh
-npm install https://github.com/streamonkey/audiofilters/releases/download/v0.1.0/audiofilters-0.1.0.tgz
+npm install https://github.com/streamonkey/audiofilters/releases/download/v0.2.0/audiofilters-0.2.0.tgz
 ```
 
 ```ts
@@ -152,7 +152,7 @@ In an Arch-based Docker image, install it from the GitHub release:
 
 ```dockerfile
 FROM archlinux:base
-ARG SMKAF_VERSION=0.1.0
+ARG SMKAF_VERSION=0.2.0
 RUN pacman -Syu --noconfirm \
  && pacman -U --noconfirm https://github.com/streamonkey/audiofilters/releases/download/v${SMKAF_VERSION}/gst-plugin-smkaf-${SMKAF_VERSION}-1-x86_64.pkg.tar.zst \
  && pacman -Scc --noconfirm
