@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use crate::util::{
     ballistics, db_to_lin, lin_to_db, mean_square, one_pole, peak, pow_to_db, scale, time_coef, DbToLin, Smoother,
 };
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const THRESHOLD: usize = 0;
 const RATIO: usize = 1;
@@ -30,6 +30,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo::float("mix", "Mix", "%", 0.0, 100.0, 100.0),
     ParamInfo::choice("detector", "Detector", &["peak", "rms"], 0),
     ParamInfo::toggle("stereo-link", "Stereo link", true),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::util::{db_to_lin, lin_to_db, peak, time_coef, Smoother};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const INPUT_GAIN: usize = 0;
 const CEILING: usize = 1;
@@ -28,6 +28,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo::float("ceiling", "Ceiling", "dB", -24.0, 0.0, -1.0),
     ParamInfo::float("release", "Release", "ms", 1.0, 1000.0, 50.0),
     ParamInfo::float("lookahead", "Look-ahead", "ms", 0.0, MAX_LOOKAHEAD_MS, 5.0),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

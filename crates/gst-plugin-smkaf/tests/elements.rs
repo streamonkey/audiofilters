@@ -102,6 +102,22 @@ fn choice_properties_roundtrip() {
 }
 
 #[test]
+fn bypass_passes_input_through() {
+    init();
+    // Quiet enough for the gate to stay closed.
+    let run = |bypass: bool| {
+        let mut h = harness("smkafgate", 1);
+        h.element().unwrap().set_property("bypass", bypass);
+        push_noise(&mut h, 1, 50, 0.001)
+    };
+    let input = push_noise(&mut harness("identity", 1), 1, 50, 0.001);
+    // Set after negotiation, so it fades in; skip that part.
+    let settled = 30 * FRAMES;
+    assert!(run(true)[settled..] == input[settled..]);
+    assert!(run(false)[settled..] != input[settled..]);
+}
+
+#[test]
 fn flush_clears_limiter_delay_line() {
     init();
     let mut h = harness("smkaflimiter", 1);

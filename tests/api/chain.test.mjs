@@ -104,6 +104,8 @@ chain.nodes[2].set('ceiling', -0.1);
 assert.equal(String(chain), 'smkafeq hp-freq=80 ! smkafcompressor detector=rms ! smkaflimiter ceiling=-0.1');
 chain.nodes[1].set('detector', 'peak');
 assert.equal(String(chain.nodes[1]), 'smkafcompressor');
+chain.nodes[1].set('bypass', true);
+assert.equal(String(chain.nodes[1]), 'smkafcompressor bypass=true');
 
 // Errors leave nothing behind.
 assert.throws(() => filters.createChain('smkafeq ! smkafreverb'), /not an smkaf element: smkafreverb/);

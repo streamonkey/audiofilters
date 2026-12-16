@@ -5,7 +5,7 @@
 use alloc::boxed::Box;
 
 use crate::util::{db_to_lin, one_pole, scale, time_coef, Smoother};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const GAIN: usize = 0;
 const WIDTH: usize = 1;
@@ -23,6 +23,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo::toggle("swap", "Swap channels", false),
     ParamInfo::toggle("invert-left", "Invert left", false),
     ParamInfo::toggle("invert-right", "Invert right", false),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

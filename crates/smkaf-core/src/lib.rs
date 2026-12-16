@@ -19,6 +19,7 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 pub mod biquad;
+pub mod bypass;
 pub mod compressor;
 pub mod deesser;
 pub mod eq;
@@ -121,12 +122,13 @@ pub struct FilterDesc {
     pub name: &'static str,
     pub label: &'static str,
     pub description: &'static str,
+    /// Ends with [`bypass::PARAM`].
     pub params: &'static [ParamInfo],
     pub graph: GraphKind,
     /// Name and unit of the value returned by [`Filter::meter`], if any.
     pub meter: Option<(&'static str, &'static str)>,
-    /// Construct with placeholder parameters; use [`create`], which applies
-    /// the defaults.
+    /// Construct the bare filter with placeholder parameters; use [`create`],
+    /// which adds the bypass and applies the defaults.
     pub new: fn(sample_rate: f32, channels: usize) -> Box<dyn Filter>,
 }
 
@@ -176,15 +178,20 @@ pub static FILTERS: &[&FilterDesc] = &[
 ];
 
 /// Create a filter with all parameters at their defaults.
-pub fn create(desc: &FilterDesc, sample_rate: f32, channels: usize) -> Box<dyn Filter> {
+pub fn create(desc: &'static FilterDesc, sample_rate: f32, channels: usize) -> Box<dyn Filter> {
     create_with(desc, sample_rate, channels, &[])
 }
 
 /// Create a filter with the given parameter values (in [`FilterDesc::params`]
 /// order); parameters beyond `values` get their defaults. The filter starts
 /// at these values instead of smoothing towards them.
-pub fn create_with(desc: &FilterDesc, sample_rate: f32, channels: usize, values: &[f32]) -> Box<dyn Filter> {
-    let mut f = (desc.new)(sample_rate, channels.max(1));
+pub fn create_with(
+    desc: &'static FilterDesc,
+    sample_rate: f32,
+    channels: usize,
+    values: &[f32],
+) -> Box<dyn Filter> {
+    let mut f = Box::new(bypass::Bypass::new(desc, sample_rate, channels.max(1)));
     for (i, p) in desc.params.iter().enumerate() {
         f.set_param(i, values.get(i).copied().unwrap_or(p.default));
     }

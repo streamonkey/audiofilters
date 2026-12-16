@@ -19,7 +19,7 @@ use alloc::boxed::Box;
 
 use crate::biquad::{Cascade, Coefs, Probe, Shape};
 use crate::util::{db_to_lin, lin_to_db, Smoother, CONTROL_FRAMES};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const BANDS: usize = 20;
 const OUTPUT: usize = BANDS;
@@ -45,7 +45,7 @@ macro_rules! band {
     };
 }
 
-const PARAMS: &[ParamInfo; BANDS + 1] = &[
+const PARAMS: &[ParamInfo; BANDS + 2] = &[
     band!("band-22", "22 Hz"),
     band!("band-31", "31 Hz"),
     band!("band-44", "44 Hz"),
@@ -67,6 +67,7 @@ const PARAMS: &[ParamInfo; BANDS + 1] = &[
     band!("band-11k", "11 kHz"),
     band!("band-16k", "16 kHz"),
     ParamInfo::float("output", "Output gain", "dB", -24.0, 24.0, 0.0),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

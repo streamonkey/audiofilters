@@ -131,16 +131,21 @@ fn write_f32(path: &Path, data: &[f32]) {
 }
 
 /// Parameter events `(block, param, value)` for filter `k`: every 25 blocks
-/// a random parameter gets a random value in its range.
+/// a random parameter gets a random value in its range. The bypass (the last
+/// parameter) would hide the filter's output for long stretches, so it is only
+/// switched on and off once near the end.
 fn param_events(k: usize, blocks: usize) -> Vec<(usize, usize, f32)> {
     let desc = FILTERS[k];
     let mut rng = Rng(0x9e37_79b9 ^ (k as u32 + 1));
+    let bypass = desc.params.len() - 1;
     let mut events = Vec::new();
     for b in (10..blocks).step_by(25) {
-        let p = (rng.next() as usize) % desc.params.len();
+        let p = (rng.next() as usize) % bypass;
         let info = &desc.params[p];
         events.push((b, p, info.min + rng.unit() * (info.max - info.min)));
     }
+    events.extend([(blocks - 200, bypass, 1.0), (blocks - 100, bypass, 0.0)]);
+    events.sort_by_key(|e| e.0);
     events
 }
 

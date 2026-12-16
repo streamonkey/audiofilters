@@ -16,6 +16,12 @@ bit-identical output on both.
 | `leveler` | `smkafleveler` | Slow AGC towards a target level, holds during pauses | gain (dB) |
 | `stereo` | `smkafstereo` | Gain, width, balance, mono, channel swap, polarity | phase correlation |
 
+Every filter also has a `bypass` parameter (default `false`). Switching it
+crossfades to the input, keeps the latency (limiter) and lets the filter keep
+running in the background, so it costs the same CPU time but does not have to
+settle when switched back on. While bypassed, dB meters read 0 and `graph()`
+is neutral; the correlation meter keeps measuring the filter's output.
+
 ## Layout
 
 ```text
@@ -102,6 +108,7 @@ const limiter = filters.create('limiter', { params: { ceiling: -1 } });
 source.connect(comp.node).connect(limiter.node).connect(ctx.destination);
 
 comp.set('detector', 'rms');                 // parameter names and values are typed
+comp.set('bypass', true);                    // without clicks, see above
 comp.onmeter = (gr) => console.log(gr);      // gain reduction in dB, about every 10 ms
 const curve = comp.graph([-60, -40, -20, 0]); // static curve, same code as the audio path
 comp.param('threshold');                     // the AudioParam, for automation
@@ -176,8 +183,9 @@ GStreamer applications find the elements after a re-login.
 
 ## Adding a filter
 
-1. Add `crates/smkaf-core/src/<name>.rs` with `PARAMS`, `DESC`, an
-   `impl Filter` and unit tests (`compressor.rs` is a good template).
+1. Add `crates/smkaf-core/src/<name>.rs` with `PARAMS` (ending with
+   `bypass::PARAM`), `DESC`, an `impl Filter` and unit tests (`compressor.rs`
+   is a good template).
 2. Add it to `pub mod` and `FILTERS` in `lib.rs`.
 3. Add one line to `filter_elements!` in `crates/gst-plugin-smkaf/src/lib.rs`.
 

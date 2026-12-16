@@ -9,7 +9,7 @@
 use alloc::boxed::Box;
 
 use crate::util::{ballistics, mean_square, one_pole, pow_to_db, scale, time_coef, DbToLin};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const TARGET: usize = 0;
 const MAX_GAIN: usize = 1;
@@ -27,6 +27,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo::float("lower-time", "Lower time", "s", 0.1, 30.0, 2.0),
     ParamInfo::float("freeze", "Freeze below", "dB", -90.0, -10.0, -45.0),
     ParamInfo::float("window", "RMS window", "ms", 50.0, 3000.0, 400.0),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

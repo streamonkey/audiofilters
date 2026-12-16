@@ -9,7 +9,7 @@ use core::f64::consts::FRAC_1_SQRT_2;
 
 use crate::biquad::{Cascade, Coefs, Probe, Shape};
 use crate::util::{db_to_lin, lin_to_db, Smoother, CONTROL_FRAMES};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo, ParamKind};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo, ParamKind};
 
 const HP_ENABLED: usize = 0;
 const HP_FREQ: usize = 1;
@@ -23,7 +23,7 @@ const LP_ENABLED: usize = 16;
 const LP_FREQ: usize = 17;
 const OUTPUT: usize = 18;
 
-const N_PARAMS: usize = 19;
+const N_PARAMS: usize = 20;
 
 const PARAMS: &[ParamInfo; N_PARAMS] = &[
     ParamInfo::toggle("hp-enabled", "High-pass", true),
@@ -45,6 +45,7 @@ const PARAMS: &[ParamInfo; N_PARAMS] = &[
     ParamInfo::toggle("lp-enabled", "Low-pass", false),
     ParamInfo::float("lp-freq", "Low-pass freq", "Hz", 1000.0, 22000.0, 18000.0),
     ParamInfo::float("output", "Output gain", "dB", -24.0, 24.0, 0.0),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

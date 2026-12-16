@@ -21,6 +21,9 @@ recreated in a GStreamer pipeline from the saved parameter values. So:
   and an `impl Filter`. `FILTERS` in `lib.rs` is the single source of truth;
   the GStreamer elements, wasm dispatch (index = kind), TS types and the demo
   UI are all generated from it. `create`/`create_with` apply values + `reset`.
+- `bypass`: `create`/`create_with` wrap every filter in `Bypass`, which handles
+  the `bypass` parameter (`bypass::PARAM`, last in every `PARAMS`): crossfade to
+  the latency-aligned input. Filters never see that parameter.
 - Shared building blocks, use them instead of re-implementing:
   - `util`: `Smoother`, `ballistics`, `one_pole`, `flush`, `DbToLin` (cached
     `exp`), `scale`, `peak`, `mean_square`, dB conversions, `CONTROL_FRAMES`.

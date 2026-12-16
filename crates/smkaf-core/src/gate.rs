@@ -5,7 +5,7 @@
 use alloc::boxed::Box;
 
 use crate::util::{ballistics, db_to_lin, flush, peak, scale, time_coef, DbToLin};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const THRESHOLD: usize = 0;
 const HYSTERESIS: usize = 1;
@@ -21,6 +21,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo::float("attack", "Attack", "ms", 0.05, 50.0, 0.5),
     ParamInfo::float("hold", "Hold", "ms", 0.0, 1000.0, 50.0),
     ParamInfo::float("release", "Release", "ms", 5.0, 3000.0, 200.0),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {

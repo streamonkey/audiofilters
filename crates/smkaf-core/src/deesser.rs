@@ -12,7 +12,7 @@ use core::f64::consts::FRAC_1_SQRT_2;
 use crate::biquad::{Coefs, Shape, State};
 use crate::compressor::gain_computer;
 use crate::util::{ballistics, db_to_lin, lin_to_db, time_coef, DbToLin, Smoother, CONTROL_FRAMES};
-use crate::{Filter, FilterDesc, GraphKind, ParamInfo};
+use crate::{bypass, Filter, FilterDesc, GraphKind, ParamInfo};
 
 const FREQUENCY: usize = 0;
 const THRESHOLD: usize = 1;
@@ -30,6 +30,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo::float("release", "Release", "ms", 10.0, 500.0, 60.0),
     ParamInfo::choice("mode", "Mode", &["split", "wide"], 0),
     ParamInfo::toggle("listen", "Listen to sidechain", false),
+    bypass::PARAM,
 ];
 
 pub static DESC: FilterDesc = FilterDesc {
