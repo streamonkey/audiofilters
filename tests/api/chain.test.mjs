@@ -1,5 +1,5 @@
 // Checks the chain description helpers of the TypeScript API (parseChain,
-// formatChain, createChain, toString) in Node, with stubs for the Web Audio
+// formatChain, createChain and editing, toString) in Node, with stubs for the Web Audio
 // classes they use. The audio path itself is covered by the worklet and
 // parity tests.
 //
@@ -14,7 +14,11 @@ const dist = resolve(process.argv[2] ?? 'npm/dist');
 class Node {
   outputs = [];
   connect(n) { this.outputs.push(n); return n; }
-  disconnect() { this.outputs = []; }
+  disconnect(n) {
+    if (!n) { this.outputs = []; return; }
+    assert.ok(this.outputs.includes(n), 'disconnect: not connected'); // InvalidAccessError in browsers
+    this.outputs = this.outputs.filter((o) => o !== n);
+  }
 }
 globalThis.GainNode = class extends Node {};
 globalThis.AudioWorkletNode = class extends Node {
@@ -93,12 +97,16 @@ const ctx = { sampleRate: 48000, audioWorklet: { addModule: async () => {} } };
 const filters = await AudioFilters.load(ctx);
 const chain = filters.createChain('smkafeq hp-freq=80 ! smkafcompressor detector=rms ! smkaflimiter');
 assert.deepEqual(chain.nodes.map((n) => n.node.name), ['smkaf-eq', 'smkaf-compressor', 'smkaf-limiter']);
-let n = chain.input;
-for (const f of chain.nodes) {
-  assert.deepEqual(n.outputs, [f.node]);
-  n = f.node;
+/** The chain consists of `names`, and its nodes are connected in exactly that order. */
+function assertWired(chain, names) {
+  assert.deepEqual(chain.nodes.map((f) => f.meta.name), names);
+  const path = [chain.input, ...chain.nodes.map((f) => f.node), chain.output];
+  for (let i = 0; i + 1 < path.length; i++) {
+    assert.equal(path[i].outputs.length, 1);
+    assert.equal(path[i].outputs[0], path[i + 1]);
+  }
 }
-assert.deepEqual(n.outputs, [chain.output]);
+assertWired(chain, ['eq', 'compressor', 'limiter']);
 chain.nodes[0].set('hp-freq', 80.0000001); // f32 80
 chain.nodes[2].set('ceiling', -0.1);
 assert.equal(String(chain), 'smkafeq hp-freq=80 ! smkafcompressor detector=rms ! smkaflimiter ceiling=-0.1');
@@ -111,4 +119,42 @@ assert.equal(String(chain.nodes[1]), 'smkafcompressor bypass=true');
 assert.throws(() => filters.createChain('smkafeq ! smkafreverb'), /not an smkaf element: smkafreverb/);
 
 chain.dispose();
+
+// A chain built from scratch: add, move and remove keep it connected in order.
+const edit = filters.createChain('');
+assertWired(edit, []);
+assert.equal(String(edit), '');
+const limiter = edit.add('limiter', { ceiling: -2 });
+const eq = edit.add('eq', {}, 0);
+const gate = edit.add('gate', undefined, 1);
+assertWired(edit, ['eq', 'gate', 'limiter']);
+eq.set('hp-freq', 80);
+assert.equal(String(edit), 'smkafeq hp-freq=80 ! smkafgate ! smkaflimiter ceiling=-2');
+edit.move(eq, 2);
+assertWired(edit, ['gate', 'limiter', 'eq']);
+edit.move(eq, 0);
+assertWired(edit, ['eq', 'gate', 'limiter']);
+edit.move(gate, 1);
+assertWired(edit, ['eq', 'gate', 'limiter']);
+assert.equal(eq.get('hp-freq'), 80);
+
+// Invalid edits change nothing.
+assert.throws(() => edit.add('eq', {}, 4), RangeError);
+assert.throws(() => edit.add('eq', { nope: 1 }), /eq has no parameter nope/);
+assert.throws(() => edit.move(eq, 3), RangeError);
+assertWired(edit, ['eq', 'gate', 'limiter']);
+
+// Other connections of a node survive edits around it.
+const tap = new Node();
+eq.node.connect(tap);
+edit.remove(gate);
+assert.deepEqual(eq.node.outputs.map((o) => o === tap), [true, false]);
+eq.node.disconnect(tap);
+assertWired(edit, ['eq', 'limiter']);
+assert.throws(() => edit.remove(gate), /not in this chain/);
+assert.throws(() => gate.set('bypass', true), /disposed/);
+edit.remove(eq);
+edit.remove(limiter);
+assertWired(edit, []);
+edit.dispose();
 console.log('chain description: ok');

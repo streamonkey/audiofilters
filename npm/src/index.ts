@@ -54,7 +54,14 @@ export interface FilterChain {
   readonly input: AudioNode;
   /** Connect this to the destination. */
   readonly output: AudioNode;
-  readonly nodes: FilterNode<FilterName>[];
+  /** The filters in processing order; change it with `add`, `remove` and `move`. */
+  readonly nodes: readonly FilterNode<FilterName>[];
+  /** Create a filter and insert it before position `index` (default: at the end). */
+  add<N extends FilterName>(filter: N, params?: CreateOptions<N>['params'], index?: number): FilterNode<N>;
+  /** Take a filter out of the chain and dispose it. */
+  remove<N extends FilterName>(node: FilterNode<N>): void;
+  /** Move a filter to position `index`; it keeps its state. */
+  move<N extends FilterName>(node: FilterNode<N>, index: number): void;
   /** The chain description with the current values, see {@link parseChain}. */
   toString(): string;
   dispose(): void;
@@ -211,23 +218,64 @@ export class AudioFilters {
     return new FilterNode<N>(this.context, this.module, this.mirror, kind, options);
   }
 
-  /** Create the filters of a chain description (see {@link parseChain}), connected in series. */
+  /**
+   * Create the filters of a chain description (see {@link parseChain}), connected in series.
+   * An empty description gives a chain that passes audio through, to be filled with `add`.
+   */
   createChain(description: string, options: { channels?: number } = {}): FilterChain {
     const chain = parseChain(description);
     const input = new GainNode(this.context);
     const output = new GainNode(this.context);
     const nodes: FilterNode<FilterName>[] = [];
-    try {
-      for (const e of chain) nodes.push(this.create(e.filter, { ...options, params: e.params }));
-    } catch (err) {
-      for (const n of nodes) n.dispose();
-      throw err;
-    }
-    nodes.reduce<AudioNode>((prev, n) => prev.connect(n.node), input).connect(output);
-    return {
+    input.connect(output);
+
+    // Only the links that change are touched, so the rest of the chain keeps
+    // running and other connections of the nodes (e.g. analysers) survive.
+    const at = (i: number): AudioNode => (i < 0 ? input : i < nodes.length ? nodes[i].node : output);
+    const insert = (n: FilterNode<FilterName>, i: number) => {
+      const [prev, next] = [at(i - 1), at(i)];
+      prev.disconnect(next);
+      prev.connect(n.node).connect(next);
+      nodes.splice(i, 0, n);
+    };
+    const extract = (i: number) => {
+      const [prev, node, next] = [at(i - 1), at(i), at(i + 1)];
+      prev.disconnect(node);
+      node.disconnect(next);
+      prev.connect(next);
+      nodes.splice(i, 1);
+    };
+    const position = (node: unknown): number => {
+      const i = nodes.findIndex((n) => n === node);
+      if (i < 0) throw new Error('filter is not in this chain');
+      return i;
+    };
+    const check = (index: number, max: number) => {
+      if (!Number.isInteger(index) || index < 0 || index > max) throw new RangeError(`invalid position ${index} (0 to ${max})`);
+    };
+
+    const result: FilterChain = {
       input,
       output,
       nodes,
+      add: (filter, params, index = nodes.length) => {
+        check(index, nodes.length);
+        const node = this.create(filter, { ...options, params });
+        insert(node as unknown as FilterNode<FilterName>, index);
+        return node;
+      },
+      remove(node) {
+        extract(position(node));
+        node.dispose();
+      },
+      move(node, index) {
+        const from = position(node);
+        check(index, nodes.length - 1);
+        if (index === from) return;
+        const n = nodes[from];
+        extract(from);
+        insert(n, index);
+      },
       toString: () => nodes.join(' ! '),
       dispose() {
         for (const n of nodes) n.dispose();
@@ -235,6 +283,13 @@ export class AudioFilters {
         output.disconnect();
       },
     };
+    try {
+      for (const e of chain) result.add(e.filter, e.params);
+    } catch (err) {
+      result.dispose();
+      throw err;
+    }
+    return result;
   }
 }
 

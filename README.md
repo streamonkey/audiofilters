@@ -118,6 +118,12 @@ const chain = filters.createChain('smkafeq hp-freq=80 ! smkaflimiter ceiling=-1'
 source.connect(chain.input);
 chain.output.connect(ctx.destination);
 String(chain);                               // the description with the current values
+
+// edit a chain, or start with an empty one: filters.createChain('')
+const eq = chain.add('eq', { 'hp-freq': 80 }, 0);  // at position 0, default: at the end
+chain.move(eq, 1);                           // keeps the filter's state
+chain.remove(eq);                            // also disposes it
+
 formatChain([{ filter: 'eq', params: { 'hp-freq': 80 } }]);  // 'smkafeq hp-freq=80'
 parseChain('smkafeq hp-freq=80');            // [{ filter: 'eq', params: { 'hp-freq': 80 } }]
 ```
