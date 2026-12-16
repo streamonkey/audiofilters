@@ -43,6 +43,7 @@ for (const [kind, f] of filters.entries()) {
   const changed = p0.min + (p0.max - p0.min) * 0.25;
 
   const refMeters = [];
+  const refPeaks = [];
   for (let q = 0; q < quanta; q++) {
     const params = Object.fromEntries(descriptors.map((d) => [d.name, new Float32Array([d.defaultValue])]));
     if (q >= 50) params[p0.name][0] = changed;
@@ -50,6 +51,7 @@ for (const [kind, f] of filters.entries()) {
 
     const input = [0, 1].map((c) => Float32Array.from({ length: 128 }, (_, i) => signal(c, q * 128 + i)));
     const output = [new Float32Array(128), new Float32Array(128)];
+    refPeaks.push(Math.max(...input.flatMap((c) => Array.from(c, Math.abs))));
     assert.equal(proc.process([input], [output], params), true);
 
     const io = new Float32Array(ex.memory.buffer, ex.smkaf_buffer(h), 128 * channels);
@@ -71,6 +73,17 @@ for (const [kind, f] of filters.entries()) {
     return f.meter.name === 'gain-reduction' ? Math.min(...window) : window[3];
   });
   assert.deepEqual(meters, expected, `${f.name}: meter messages`);
+  // Along with it the input peak since the last message, in dBFS.
+  const peaks = () => proc.port.messages.filter((m) => m.type === 'meter').map((m) => m.inputPeak);
+  assert.deepEqual(
+    peaks(),
+    expected.map((_, i) => 20 * Math.log10(Math.max(...refPeaks.slice(i * 4, i * 4 + 4)))),
+    `${f.name}: input peaks`,
+  );
+  // Nothing connected: silence.
+  const defaults = Object.fromEntries(descriptors.map((d) => [d.name, new Float32Array([d.defaultValue])]));
+  for (let q = 0; q < 4; q++) proc.process([[]], [[new Float32Array(128), new Float32Array(128)]], defaults);
+  if (f.meter !== null) assert.equal(peaks().at(-1), -Infinity, `${f.name}: input peak of silence`);
   proc.dispose();
   assert.equal(proc.process([[]], [[new Float32Array(128)]], {}), false);
   console.log(`ok    worklet ${f.name}`);

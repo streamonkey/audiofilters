@@ -110,6 +110,7 @@ source.connect(comp.node).connect(limiter.node).connect(ctx.destination);
 comp.set('detector', 'rms');                 // parameter names and values are typed
 comp.set('bypass', true);                    // without clicks, see above
 comp.onmeter = (gr) => console.log(gr);      // gain reduction in dB, about every 10 ms
+comp.inputPeak;                              // input peak in dBFS, updated with the meter
 const curve = comp.graph([-60, -40, -20, 0]); // static curve, same code as the audio path
 comp.param('threshold');                     // the AudioParam, for automation
 

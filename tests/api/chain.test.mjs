@@ -138,6 +138,13 @@ edit.move(gate, 1);
 assertWired(edit, ['eq', 'gate', 'limiter']);
 assert.equal(eq.get('hp-freq'), 80);
 
+// Meter messages update the values before onmeter is called.
+assert.equal(gate.inputPeak, -Infinity);
+let seen;
+gate.onmeter = (v) => { seen = [v, gate.meter, gate.inputPeak]; };
+gate.node.port.onmessage({ data: { type: 'meter', value: -3, inputPeak: -12 } });
+assert.deepEqual(seen, [-3, -3, -12]);
+
 // Invalid edits change nothing.
 assert.throws(() => edit.add('eq', {}, 4), RangeError);
 assert.throws(() => edit.add('eq', { nope: 1 }), /eq has no parameter nope/);

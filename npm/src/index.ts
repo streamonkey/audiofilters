@@ -299,6 +299,12 @@ export class FilterNode<N extends FilterName> {
   readonly channels: number;
   /** Latest meter value (see `meta.meter`), updated about every 10 ms. */
   meter = 0;
+  /**
+   * Highest input sample of all channels since the last meter update, in dBFS
+   * (`-Infinity` for silence). Updated together with `meter`, right before
+   * `onmeter`; stays `-Infinity` for filters without a meter.
+   */
+  inputPeak = -Infinity;
   /** Processing latency in frames, as reported by the worklet. */
   latency = 0;
   onmeter?: (value: number) => void;
@@ -347,6 +353,7 @@ export class FilterNode<N extends FilterName> {
         const msg = e.data;
         if (msg.type === 'meter') {
           this.meter = msg.value;
+          this.inputPeak = msg.inputPeak;
           this.onmeter?.(msg.value);
         } else if (msg.type === 'latency') {
           this.latency = msg.frames;
