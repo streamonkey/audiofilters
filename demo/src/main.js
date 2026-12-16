@@ -13,7 +13,7 @@ let analysers = [];
 let source = null;
 let micStream = null;
 let fileBuffer = null;
-/** @type {{ node: import('audiofilters').FilterNode<any>, bypass: boolean, el: HTMLElement, draw: () => void }[]} */
+/** @type {{ node: import('audiofilters').FilterNode<any>, el: HTMLElement, draw: () => void }[]} */
 const chain = [];
 
 for (const f of FILTERS) {
@@ -69,7 +69,6 @@ function rewire() {
   let prev = inputGain;
   if (!$('bypass-all').checked) {
     for (const c of chain) {
-      if (c.bypass) continue;
       prev.connect(c.node.node);
       prev = c.node.node;
     }
@@ -200,12 +199,9 @@ function loadChain(description) {
   for (const e of entries) addFilter(e.filter, e.params);
 }
 
-/** Show the chain description of the filters that are not bypassed. */
+/** Show the chain description. */
 function showDescription() {
-  $('description').value = chain
-    .filter((c) => !c.bypass)
-    .map((c) => String(c.node))
-    .join(' ! ');
+  $('description').value = chain.map((c) => String(c.node)).join(' ! ');
   $('description-error').textContent = '';
 }
 
@@ -295,15 +291,16 @@ function addFilter(name, params = {}) {
   const meta = node.meta;
   const el = document.createElement('article');
   el.className = 'filter';
-  const entry = { node, bypass: false, el, draw: () => {} };
+  const entry = { node, el, draw: () => {} };
 
   const header = document.createElement('header');
   header.innerHTML = `<h2>${meta.label}</h2><span class="desc">${meta.description}</span>`;
-  const bypass = Object.assign(document.createElement('input'), { type: 'checkbox' });
+  const bypass = Object.assign(document.createElement('input'), { type: 'checkbox', checked: node.get('bypass') !== 0 });
+  el.classList.toggle('bypassed', bypass.checked);
   bypass.onchange = () => {
-    entry.bypass = bypass.checked;
+    node.set('bypass', bypass.checked);
     el.classList.toggle('bypassed', bypass.checked);
-    rewire();
+    entry.draw();
   };
   const bypassLabel = document.createElement('label');
   bypassLabel.className = 'toggle';
@@ -321,7 +318,7 @@ function addFilter(name, params = {}) {
   body.className = 'body';
   const controls = document.createElement('div');
   controls.className = `params ${meta.name}`;
-  for (const p of meta.params) controls.append(control(entry, p));
+  for (const p of meta.params) if (p.name !== 'bypass') controls.append(control(entry, p));
   body.append(controls);
 
   const side = document.createElement('div');
