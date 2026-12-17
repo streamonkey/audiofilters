@@ -161,11 +161,15 @@ In an Arch-based Docker image, install it from the GitHub release:
 FROM archlinux:base
 ARG SMKAF_VERSION=0.3.0
 RUN pacman -Syu --noconfirm \
- && pacman -U --noconfirm https://github.com/streamonkey/audiofilters/releases/download/v${SMKAF_VERSION}/gst-plugin-smkaf-${SMKAF_VERSION}-1-x86_64.pkg.tar.zst \
+ && curl -fsSLo /tmp/smkaf.pkg.tar.zst https://github.com/streamonkey/audiofilters/releases/download/v${SMKAF_VERSION}/gst-plugin-smkaf-${SMKAF_VERSION}-1-x86_64.pkg.tar.zst \
+ && pacman -U --noconfirm /tmp/smkaf.pkg.tar.zst \
+ && rm /tmp/smkaf.pkg.tar.zst \
  && pacman -Scc --noconfirm
 ```
 
-Keep the `-Syu`: Arch does not support partial upgrades.
+Keep the `-Syu`: Arch does not support partial upgrades. The package is not
+signed: given a URL, `pacman -U` also fetches `<url>.sig` and fails, so
+download it first (local files need no signature).
 
 ### NixOS
 
