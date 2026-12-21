@@ -1,4 +1,4 @@
-import { AudioFilters, FILTERS, parseChain } from 'audiofilters';
+import { AudioFilters, FILTERS } from 'audiofilters';
 
 const $ = (id) => document.getElementById(id);
 const dbToGain = (db) => 10 ** (db / 20);
@@ -13,8 +13,10 @@ let analysers = [];
 let source = null;
 let micStream = null;
 let fileBuffer = null;
-/** @type {{ node: import('audiofilters').FilterNode<any>, el: HTMLElement, draw: () => void }[]} */
-const chain = [];
+/** @type {import('audiofilters').FilterChain} */
+let chain;
+/** The card of each filter in the chain. @type {Map<import('audiofilters').FilterNode<any>, { el: HTMLElement, draw: () => void }>} */
+const cards = new Map();
 
 for (const f of FILTERS) {
   $('filter-kind').append(new Option(f.label, f.name));
@@ -65,16 +67,7 @@ async function init() {
 
 function rewire() {
   inputGain.disconnect();
-  for (const c of chain) c.node.node.disconnect();
-  let prev = inputGain;
-  if (!$('bypass-all').checked) {
-    for (const c of chain) {
-      prev.connect(c.node.node);
-      prev = c.node.node;
-    }
-  }
-  prev.connect(chainOut);
-  showDescription();
+  inputGain.connect($('bypass-all').checked ? chainOut : chain.input);
 }
 
 $('bypass-all').onchange = rewire;
@@ -192,31 +185,51 @@ function loadPreset() {
   loadChain(PRESET);
 }
 
-/** Replace the chain by a chain description (a gst-launch line of smkaf elements). */
+/**
+ * Replace the chain by a chain description (a gst-launch line of smkaf
+ * elements). The page follows the chain through its events: `change` when
+ * filters are added, removed or moved, `param` when a parameter is set.
+ */
 function loadChain(description) {
-  const entries = parseChain(description);
-  clearChain();
-  for (const e of entries) addFilter(e.filter, e.params);
+  const next = filters.createChain(description); // throws before the old chain is touched
+  chain?.dispose();
+  chain = next;
+  chain.output.connect(chainOut);
+  chain.addEventListener('change', render);
+  chain.addEventListener('param', showDescription);
+  rewire();
+  render();
 }
 
 /** Show the chain description. */
 function showDescription() {
-  $('description').value = chain.map((c) => String(c.node)).join(' ! ');
+  $('description').value = String(chain);
   $('description-error').textContent = '';
 }
 
-function clearChain() {
-  for (const c of chain) {
-    c.node.dispose();
-    c.el.remove();
+/** Bring the cards in line with `chain.nodes`. */
+function render() {
+  for (const [node, card] of cards) {
+    if (!chain.nodes.includes(node)) {
+      card.el.remove();
+      cards.delete(node);
+    }
   }
-  chain.length = 0;
-  rewire();
+  for (const node of chain.nodes) {
+    let card = cards.get(node);
+    if (!card) {
+      card = createCard(node);
+      cards.set(node, card);
+      requestAnimationFrame(card.draw);
+    }
+    $('chain').append(card.el); // moves existing cards into order
+  }
+  showDescription();
 }
 
-$('add').onclick = () => addFilter($('filter-kind').value);
+$('add').onclick = () => chain.add($('filter-kind').value);
 $('preset').onclick = loadPreset;
-$('clear').onclick = clearChain;
+$('clear').onclick = () => loadChain('');
 
 $('load').onclick = () => {
   try {
@@ -226,9 +239,6 @@ $('load').onclick = () => {
   }
 };
 $('copy').onclick = () => navigator.clipboard.writeText($('description').value);
-// Parameter and bypass changes bubble up from the filter cards.
-$('chain').addEventListener('input', showDescription);
-$('chain').addEventListener('change', showDescription);
 
 function formatValue(p, v) {
   if (p.kind === 'bool') return v ? 'on' : 'off';
@@ -237,12 +247,11 @@ function formatValue(p, v) {
   return `${v.toFixed(digits)} ${p.unit}`.trim();
 }
 
-function control(entry, p) {
+function control(node, p) {
   const row = document.createElement('label');
   row.className = 'param';
   row.append(Object.assign(document.createElement('span'), { textContent: p.label }));
   const out = document.createElement('output');
-  const node = entry.node;
   const current = node.get(p.name);
 
   let input;
@@ -257,7 +266,6 @@ function control(entry, p) {
       const v = fromSlider(Number(input.value));
       node.set(p.name, v);
       out.textContent = formatValue(p, v);
-      entry.draw();
     };
     input.ondblclick = () => {
       input.value = toSlider(p.default);
@@ -269,7 +277,6 @@ function control(entry, p) {
     input.onchange = () => {
       node.set(p.name, input.checked);
       out.textContent = formatValue(p, input.checked ? 1 : 0);
-      entry.draw();
     };
   } else {
     input = document.createElement('select');
@@ -278,7 +285,6 @@ function control(entry, p) {
     input.onchange = () => {
       node.set(p.name, Number(input.value));
       out.textContent = formatValue(p, Number(input.value));
-      entry.draw();
     };
   }
   out.textContent = formatValue(p, current);
@@ -286,31 +292,26 @@ function control(entry, p) {
   return row;
 }
 
-function addFilter(name, params = {}) {
-  const node = filters.create(name, { params });
+function createCard(node) {
   const meta = node.meta;
   const el = document.createElement('article');
   el.className = 'filter';
-  const entry = { node, el, draw: () => {} };
+  const card = { el, draw: () => {} };
 
   const header = document.createElement('header');
   header.innerHTML = `<h2>${meta.label}</h2><span class="desc">${meta.description}</span>`;
   const bypass = Object.assign(document.createElement('input'), { type: 'checkbox', checked: node.get('bypass') !== 0 });
   el.classList.toggle('bypassed', bypass.checked);
-  bypass.onchange = () => {
-    node.set('bypass', bypass.checked);
-    el.classList.toggle('bypassed', bypass.checked);
-    entry.draw();
-  };
+  bypass.onchange = () => node.set('bypass', bypass.checked);
   const bypassLabel = document.createElement('label');
   bypassLabel.className = 'toggle';
   bypassLabel.append(bypass, ' bypass');
   const button = (text, title, fn) => Object.assign(document.createElement('button'), { textContent: text, title, onclick: fn });
   header.append(
     bypassLabel,
-    button('↑', 'move up', () => move(entry, -1)),
-    button('↓', 'move down', () => move(entry, 1)),
-    button('✕', 'remove', () => remove(entry)),
+    button('↑', 'move up', () => move(node, -1)),
+    button('↓', 'move down', () => move(node, 1)),
+    button('✕', 'remove', () => chain.remove(node)),
   );
   el.append(header);
 
@@ -318,7 +319,7 @@ function addFilter(name, params = {}) {
   body.className = 'body';
   const controls = document.createElement('div');
   controls.className = `params ${meta.name}`;
-  for (const p of meta.params) if (p.name !== 'bypass') controls.append(control(entry, p));
+  for (const p of meta.params) if (p.name !== 'bypass') controls.append(control(node, p));
   body.append(controls);
 
   const side = document.createElement('div');
@@ -327,8 +328,13 @@ function addFilter(name, params = {}) {
     const canvas = document.createElement('canvas');
     side.append(canvas);
     // Skip draws scheduled before the filter was removed.
-    entry.draw = () => el.isConnected && drawGraph(canvas, node, meta.graph);
+    card.draw = () => el.isConnected && drawGraph(canvas, node, meta.graph);
   }
+  // Whoever sets a parameter, the graph and the bypass state follow.
+  node.addEventListener('change', (e) => {
+    if (e.detail.name === 'bypass') el.classList.toggle('bypassed', e.detail.value !== 0);
+    card.draw();
+  });
   if (meta.meter) {
     const m = document.createElement('div');
     m.className = 'filter-meter';
@@ -337,7 +343,7 @@ function addFilter(name, params = {}) {
     const text = m.querySelector('output');
     const bipolar = meta.meter.name !== 'gain-reduction';
     const range = meta.meter.unit === 'dB' ? 24 : 1;
-    node.onmeter = (v) => {
+    node.addEventListener('meter', ({ detail: { value: v } }) => {
       const x = Math.max(-1, Math.min(1, v / range));
       if (bipolar) {
         bar.style.left = `${50 + Math.min(0, x) * 50}%`;
@@ -347,32 +353,17 @@ function addFilter(name, params = {}) {
         bar.style.width = `${-x * 100}%`;
       }
       text.textContent = `${v.toFixed(meta.meter.unit === 'dB' ? 1 : 2)} ${meta.meter.unit}`;
-    };
+    });
     side.append(m);
   }
   body.append(side);
   el.append(body);
-
-  $('chain').append(el);
-  chain.push(entry);
-  rewire();
-  requestAnimationFrame(entry.draw);
+  return card;
 }
 
-function move(entry, delta) {
-  const i = chain.indexOf(entry);
-  const j = i + delta;
-  if (j < 0 || j >= chain.length) return;
-  [chain[i], chain[j]] = [chain[j], chain[i]];
-  for (const c of chain) $('chain').append(c.el);
-  rewire();
-}
-
-function remove(entry) {
-  chain.splice(chain.indexOf(entry), 1);
-  entry.node.dispose();
-  entry.el.remove();
-  rewire();
+function move(node, delta) {
+  const j = chain.nodes.indexOf(node) + delta;
+  if (j >= 0 && j < chain.nodes.length) chain.move(node, j);
 }
 
 // --------------------------------------------------------------------- graphs
@@ -440,7 +431,7 @@ function drawGraph(canvas, node, kind) {
   g.stroke();
 }
 
-window.addEventListener('resize', () => chain.forEach((c) => c.draw()));
+window.addEventListener('resize', () => cards.forEach((c) => c.draw()));
 
 // -------------------------------------------------------------- output meter
 

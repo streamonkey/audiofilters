@@ -1,5 +1,5 @@
 // Checks the chain description helpers of the TypeScript API (parseChain,
-// formatChain, createChain and editing, toString) in Node, with stubs for the Web Audio
+// formatChain, createChain and editing, toString, events) in Node, with stubs for the Web Audio
 // classes they use. The audio path itself is covered by the worklet and
 // parity tests.
 //
@@ -138,12 +138,42 @@ edit.move(gate, 1);
 assertWired(edit, ['eq', 'gate', 'limiter']);
 assert.equal(eq.get('hp-freq'), 80);
 
-// Meter messages update the values before onmeter is called.
+// Meter messages update the values before the meter event.
 assert.equal(gate.inputPeak, -Infinity);
 let seen;
-gate.onmeter = (v) => { seen = [v, gate.meter, gate.inputPeak]; };
+const meters = [];
+gate.addEventListener('meter', (e) => { seen = [e.detail.value, gate.meter, gate.inputPeak]; meters.push(e.detail); });
+gate.addEventListener('meter', (e) => meters.push(e.detail.value));
 gate.node.port.onmessage({ data: { type: 'meter', value: -3, inputPeak: -12 } });
 assert.deepEqual(seen, [-3, -3, -12]);
+assert.deepEqual(meters, [{ value: -3, inputPeak: -12 }, -3]);
+let latency;
+gate.addEventListener('latency', (e) => { latency = [e.detail, gate.latency]; });
+gate.node.port.onmessage({ data: { type: 'latency', frames: 64 } });
+assert.deepEqual(latency, [64, 64]);
+
+// Events: change on structure edits (with a new nodes array), param for any
+// filter's set(), change on the node itself.
+const events = [];
+const log = (e) => events.push(e.type === 'param' ? [e.type, e.detail.node.meta.name, e.detail.name, e.detail.value] : [e.type]);
+edit.addEventListener('change', log);
+edit.addEventListener('param', log);
+const before = edit.nodes;
+edit.move(gate, 0);
+assert.notEqual(edit.nodes, before);
+assert.deepEqual(before.map((f) => f.meta.name), ['eq', 'gate', 'limiter']);
+edit.move(gate, 0); // no-op, no event
+edit.move(gate, 1);
+const nodeEvents = [];
+gate.addEventListener('change', (e) => nodeEvents.push(e.detail));
+gate.set('threshold', -40);
+gate.set('bypass', true);
+assert.deepEqual(nodeEvents, [{ name: 'threshold', value: -40 }, { name: 'bypass', value: 1 }]);
+assert.deepEqual(events, [['change'], ['change'], ['param', 'gate', 'threshold', -40], ['param', 'gate', 'bypass', 1]]);
+gate.set('bypass', false);
+edit.removeEventListener('change', log);
+edit.removeEventListener('param', log);
+events.length = 0;
 
 // Invalid edits change nothing.
 assert.throws(() => edit.add('eq', {}, 4), RangeError);
@@ -154,7 +184,10 @@ assertWired(edit, ['eq', 'gate', 'limiter']);
 // Other connections of a node survive edits around it.
 const tap = new Node();
 eq.node.connect(tap);
+edit.addEventListener('change', log);
 edit.remove(gate);
+assert.deepEqual(events, [['change']]);
+edit.removeEventListener('change', log);
 assert.deepEqual(eq.node.outputs.map((o) => o === tap), [true, false]);
 eq.node.disconnect(tap);
 assertWired(edit, ['eq', 'limiter']);

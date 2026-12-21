@@ -1,6 +1,8 @@
+import { TypedEmitter, type TypedListener } from './events.js';
 import { FILTERS } from './generated.js';
 
-export { FILTERS };
+export { FILTERS, TypedEmitter };
+export type { TypedListener } from './events.js';
 
 type AnyFilter = (typeof FILTERS)[number];
 export type FilterName = AnyFilter['name'];
@@ -49,22 +51,22 @@ export type ChainEntry = {
   [N in FilterName]: { filter: N; params?: Partial<Record<ParamName<N>, ParamValue>> };
 }[FilterName];
 
-export interface FilterChain {
-  /** Connect the source here. */
-  readonly input: AudioNode;
-  /** Connect this to the destination. */
-  readonly output: AudioNode;
-  /** The filters in processing order; change it with `add`, `remove` and `move`. */
-  readonly nodes: readonly FilterNode<FilterName>[];
-  /** Create a filter and insert it before position `index` (default: at the end). */
-  add<N extends FilterName>(filter: N, params?: CreateOptions<N>['params'], index?: number): FilterNode<N>;
-  /** Take a filter out of the chain and dispose it. */
-  remove<N extends FilterName>(node: FilterNode<N>): void;
-  /** Move a filter to position `index`; it keeps its state. */
-  move<N extends FilterName>(node: FilterNode<N>, index: number): void;
-  /** The chain description with the current values, see {@link parseChain}. */
-  toString(): string;
-  dispose(): void;
+/** Events of a {@link FilterNode}, see {@link TypedEmitter}. */
+export interface FilterNodeEvents {
+  /** A parameter was set with {@link FilterNode.set}; `value` as returned by {@link FilterNode.get}. */
+  change: { name: string; value: number };
+  /** New meter values (see {@link FilterNode.meter}), about every 10 ms. */
+  meter: { value: number; inputPeak: number };
+  /** The worklet reported its latency in frames. */
+  latency: number;
+}
+
+/** Events of a {@link FilterChain}, see {@link TypedEmitter}. */
+export interface FilterChainEvents {
+  /** Filters were added, removed or moved; `nodes` is a new array. */
+  change: void;
+  /** A parameter of one of the filters was set (its `change` event). */
+  param: { node: FilterNode<FilterName>; name: string; value: number };
 }
 
 /**
@@ -223,91 +225,146 @@ export class AudioFilters {
    * An empty description gives a chain that passes audio through, to be filled with `add`.
    */
   createChain(description: string, options: { channels?: number } = {}): FilterChain {
-    const chain = parseChain(description);
-    const input = new GainNode(this.context);
-    const output = new GainNode(this.context);
-    const nodes: FilterNode<FilterName>[] = [];
-    input.connect(output);
-
-    // Only the links that change are touched, so the rest of the chain keeps
-    // running and other connections of the nodes (e.g. analysers) survive.
-    const at = (i: number): AudioNode => (i < 0 ? input : i < nodes.length ? nodes[i].node : output);
-    const insert = (n: FilterNode<FilterName>, i: number) => {
-      const [prev, next] = [at(i - 1), at(i)];
-      prev.disconnect(next);
-      prev.connect(n.node).connect(next);
-      nodes.splice(i, 0, n);
-    };
-    const extract = (i: number) => {
-      const [prev, node, next] = [at(i - 1), at(i), at(i + 1)];
-      prev.disconnect(node);
-      node.disconnect(next);
-      prev.connect(next);
-      nodes.splice(i, 1);
-    };
-    const position = (node: unknown): number => {
-      const i = nodes.findIndex((n) => n === node);
-      if (i < 0) throw new Error('filter is not in this chain');
-      return i;
-    };
-    const check = (index: number, max: number) => {
-      if (!Number.isInteger(index) || index < 0 || index > max) throw new RangeError(`invalid position ${index} (0 to ${max})`);
-    };
-
-    const result: FilterChain = {
-      input,
-      output,
-      nodes,
-      add: (filter, params, index = nodes.length) => {
-        check(index, nodes.length);
-        const node = this.create(filter, { ...options, params });
-        insert(node as unknown as FilterNode<FilterName>, index);
-        return node;
-      },
-      remove(node) {
-        extract(position(node));
-        node.dispose();
-      },
-      move(node, index) {
-        const from = position(node);
-        check(index, nodes.length - 1);
-        if (index === from) return;
-        const n = nodes[from];
-        extract(from);
-        insert(n, index);
-      },
-      toString: () => nodes.join(' ! '),
-      dispose() {
-        for (const n of nodes) n.dispose();
-        input.disconnect();
-        output.disconnect();
-      },
-    };
-    try {
-      for (const e of chain) result.add(e.filter, e.params);
-    } catch (err) {
-      result.dispose();
-      throw err;
-    }
-    return result;
+    return new FilterChain(this, parseChain(description), options);
   }
 }
 
-export class FilterNode<N extends FilterName> {
+/**
+ * Filters connected in series between `input` and `output`, created with
+ * {@link AudioFilters.createChain}. Emits `change` when filters are added,
+ * removed or moved and `param` when one of their parameters is set.
+ */
+export class FilterChain extends TypedEmitter<FilterChainEvents> {
+  /** Connect the source here. */
+  readonly input: GainNode;
+  /** Connect this to the destination. */
+  readonly output: GainNode;
+  #nodes: readonly FilterNode<FilterName>[] = [];
+  readonly #filters: AudioFilters;
+  readonly #channels: number | undefined;
+  readonly #listeners = new Map<FilterNode<FilterName>, TypedListener<FilterNodeEvents['change']>>();
+
+  /** @internal use {@link AudioFilters.createChain} */
+  constructor(filters: AudioFilters, entries: readonly ChainEntry[], options: { channels?: number }) {
+    super();
+    this.#filters = filters;
+    this.#channels = options.channels;
+    this.input = new GainNode(filters.context);
+    this.output = new GainNode(filters.context);
+    this.input.connect(this.output);
+    try {
+      for (const e of entries) this.add(e.filter, e.params);
+    } catch (err) {
+      this.dispose();
+      throw err;
+    }
+  }
+
+  /** The filters in processing order; a new array after each change. */
+  get nodes(): readonly FilterNode<FilterName>[] {
+    return this.#nodes;
+  }
+
+  /** Create a filter and insert it before position `index` (default: at the end). */
+  add<N extends FilterName>(filter: N, params?: CreateOptions<N>['params'], index = this.#nodes.length): FilterNode<N> {
+    this.#check(index, this.#nodes.length);
+    const node = this.#filters.create(filter, { channels: this.#channels, params });
+    const any = node as unknown as FilterNode<FilterName>;
+    const listener: TypedListener<FilterNodeEvents['change']> = (e) =>
+      this.dispatchEvent('param', { node: any, ...e.detail });
+    this.#listeners.set(any, listener);
+    any.addEventListener('change', listener);
+    this.#insert(any, index);
+    this.dispatchEvent('change');
+    return node;
+  }
+
+  /** Take a filter out of the chain and dispose it. */
+  remove<N extends FilterName>(node: FilterNode<N>): void {
+    const any = node as unknown as FilterNode<FilterName>;
+    this.#extract(this.#position(any));
+    any.removeEventListener('change', this.#listeners.get(any)!);
+    this.#listeners.delete(any);
+    node.dispose();
+    this.dispatchEvent('change');
+  }
+
+  /** Move a filter to position `index`; it keeps its state. */
+  move<N extends FilterName>(node: FilterNode<N>, index: number): void {
+    const any = node as unknown as FilterNode<FilterName>;
+    const from = this.#position(any);
+    this.#check(index, this.#nodes.length - 1);
+    if (index === from) return;
+    this.#extract(from);
+    this.#insert(any, index);
+    this.dispatchEvent('change');
+  }
+
+  /** The chain description with the current values, see {@link parseChain}. */
+  toString(): string {
+    return this.#nodes.join(' ! ');
+  }
+
+  /** Dispose all filters and disconnect `input` and `output`. Emits no events. */
+  dispose(): void {
+    for (const [n, listener] of this.#listeners) n.removeEventListener('change', listener);
+    this.#listeners.clear();
+    for (const n of this.#nodes) n.dispose();
+    this.#nodes = [];
+    this.input.disconnect();
+    this.output.disconnect();
+  }
+
+  // Only the links that change are touched, so the rest of the chain keeps
+  // running and other connections of the nodes (e.g. analysers) survive.
+  #at(i: number): AudioNode {
+    return i < 0 ? this.input : i < this.#nodes.length ? this.#nodes[i].node : this.output;
+  }
+
+  #insert(n: FilterNode<FilterName>, i: number): void {
+    const [prev, next] = [this.#at(i - 1), this.#at(i)];
+    prev.disconnect(next);
+    prev.connect(n.node).connect(next);
+    this.#nodes = [...this.#nodes.slice(0, i), n, ...this.#nodes.slice(i)];
+  }
+
+  #extract(i: number): void {
+    const [prev, node, next] = [this.#at(i - 1), this.#at(i), this.#at(i + 1)];
+    prev.disconnect(node);
+    node.disconnect(next);
+    prev.connect(next);
+    this.#nodes = this.#nodes.filter((_, j) => j !== i);
+  }
+
+  #position(node: FilterNode<FilterName>): number {
+    const i = this.#nodes.indexOf(node);
+    if (i < 0) throw new Error('filter is not in this chain');
+    return i;
+  }
+
+  #check(index: number, max: number): void {
+    if (!Number.isInteger(index) || index < 0 || index > max) throw new RangeError(`invalid position ${index} (0 to ${max})`);
+  }
+}
+
+/**
+ * One filter as AudioWorkletNode, created with {@link AudioFilters.create}.
+ * Emits `change` when a parameter is set, `meter` and `latency`.
+ */
+export class FilterNode<N extends FilterName> extends TypedEmitter<FilterNodeEvents> {
   readonly node: AudioWorkletNode;
   readonly meta: FilterMeta<N>;
   readonly channels: number;
-  /** Latest meter value (see `meta.meter`), updated about every 10 ms. */
+  /** Latest meter value (see `meta.meter`), updated about every 10 ms, right before the `meter` event. */
   meter = 0;
   /**
    * Highest input sample of all channels since the last meter update, in dBFS
    * (`-Infinity` for silence). Updated together with `meter`, right before
-   * `onmeter`; stays `-Infinity` for filters without a meter.
+   * the `meter` event; stays `-Infinity` for filters without a meter.
    */
   inputPeak = -Infinity;
   /** Processing latency in frames, as reported by the worklet. */
   latency = 0;
-  onmeter?: (value: number) => void;
   /** Resolves once the worklet has instantiated the filter (until then audio passes through). */
   readonly ready: Promise<void>;
 
@@ -324,6 +381,7 @@ export class FilterNode<N extends FilterName> {
     kind: number,
     options: CreateOptions<N>,
   ) {
+    super();
     this.meta = FILTERS[kind] as unknown as FilterMeta<N>;
     this.params = FILTERS[kind].params as readonly ParamInfo[];
     this.channels = options.channels ?? 2;
@@ -354,9 +412,10 @@ export class FilterNode<N extends FilterName> {
         if (msg.type === 'meter') {
           this.meter = msg.value;
           this.inputPeak = msg.inputPeak;
-          this.onmeter?.(msg.value);
+          this.dispatchEvent('meter', { value: msg.value, inputPeak: msg.inputPeak });
         } else if (msg.type === 'latency') {
           this.latency = msg.frames;
+          this.dispatchEvent('latency', msg.frames);
         } else if (msg.type === 'ready') {
           resolve();
         } else if (msg.type === 'error') {
@@ -383,6 +442,7 @@ export class FilterNode<N extends FilterName> {
     this.current[i] = v;
     this.param(name).value = v;
     this.mirror.smkaf_set_param(handle, i, v);
+    this.dispatchEvent('change', { name, value: v });
   }
 
   /** Current value as number (booleans 0/1, choices as index). */

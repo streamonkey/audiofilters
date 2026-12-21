@@ -109,8 +109,9 @@ source.connect(comp.node).connect(limiter.node).connect(ctx.destination);
 
 comp.set('detector', 'rms');                 // parameter names and values are typed
 comp.set('bypass', true);                    // without clicks, see above
-comp.onmeter = (gr) => console.log(gr);      // gain reduction in dB, about every 10 ms
-comp.inputPeak;                              // input peak in dBFS, updated with the meter
+comp.addEventListener('meter', (e) => console.log(e.detail.value));  // gain reduction in dB, about every 10 ms
+comp.addEventListener('change', (e) => console.log(e.detail.name, e.detail.value));  // after set()
+comp.meter; comp.inputPeak;                  // latest meter value, input peak in dBFS
 const curve = comp.graph([-60, -40, -20, 0]); // static curve, same code as the audio path
 comp.param('threshold');                     // the AudioParam, for automation
 
@@ -124,9 +125,23 @@ String(chain);                               // the description with the current
 const eq = chain.add('eq', { 'hp-freq': 80 }, 0);  // at position 0, default: at the end
 chain.move(eq, 1);                           // keeps the filter's state
 chain.remove(eq);                            // also disposes it
+chain.addEventListener('change', () => {});  // filters added, removed or moved; chain.nodes is a new array
+chain.addEventListener('param', (e) => {});  // e.detail: { node, name, value } of any filter's set()
 
 formatChain([{ filter: 'eq', params: { 'hp-freq': 80 } }]);  // 'smkafeq hp-freq=80'
 parseChain('smkafeq hp-freq=80');            // [{ filter: 'eq', params: { 'hp-freq': 80 } }]
+```
+
+Events are `CustomEvent`s with the data in `detail`; pass `{ signal }` to
+`addEventListener` to remove listeners with an `AbortController`. In Svelte 5,
+for example:
+
+```ts
+$effect(() => {
+  const ac = new AbortController();
+  chain.addEventListener('change', () => (nodes = chain.nodes), { signal: ac.signal });
+  return () => ac.abort();
+});
 ```
 
 `graph()` follows values set with `set()`, not AudioParam automation.
