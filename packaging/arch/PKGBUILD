@@ -4,7 +4,7 @@
 # next to this file, then run `makepkg` here (or `make arch-docker`).
 
 pkgname=gst-plugin-smkaf
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='streaMonkey audio filters for GStreamer (compressor, limiter, gate, EQ, de-esser, leveler, stereo tool)'
 arch=('x86_64' 'aarch64')
