@@ -271,11 +271,11 @@ export class FilterChain extends TypedEmitter<FilterChainEvents> {
     const node = this.#filters.create(filter, { channels: this.#channels, params });
     const any = node as unknown as FilterNode<FilterName>;
     const listener: TypedListener<FilterNodeEvents['change']> = (e) =>
-      this.dispatchEvent('param', { node: any, ...e.detail });
+      this.emit('param', { node: any, ...e.detail });
     this.#listeners.set(any, listener);
     any.addEventListener('change', listener);
     this.#insert(any, index);
-    this.dispatchEvent('change');
+    this.emit('change');
     return node;
   }
 
@@ -286,7 +286,7 @@ export class FilterChain extends TypedEmitter<FilterChainEvents> {
     any.removeEventListener('change', this.#listeners.get(any)!);
     this.#listeners.delete(any);
     node.dispose();
-    this.dispatchEvent('change');
+    this.emit('change');
   }
 
   /** Move a filter to position `index`; it keeps its state. */
@@ -297,7 +297,7 @@ export class FilterChain extends TypedEmitter<FilterChainEvents> {
     if (index === from) return;
     this.#extract(from);
     this.#insert(any, index);
-    this.dispatchEvent('change');
+    this.emit('change');
   }
 
   /** The chain description with the current values, see {@link parseChain}. */
@@ -412,10 +412,10 @@ export class FilterNode<N extends FilterName> extends TypedEmitter<FilterNodeEve
         if (msg.type === 'meter') {
           this.meter = msg.value;
           this.inputPeak = msg.inputPeak;
-          this.dispatchEvent('meter', { value: msg.value, inputPeak: msg.inputPeak });
+          this.emit('meter', { value: msg.value, inputPeak: msg.inputPeak });
         } else if (msg.type === 'latency') {
           this.latency = msg.frames;
-          this.dispatchEvent('latency', msg.frames);
+          this.emit('latency', msg.frames);
         } else if (msg.type === 'ready') {
           resolve();
         } else if (msg.type === 'error') {
@@ -442,7 +442,7 @@ export class FilterNode<N extends FilterName> extends TypedEmitter<FilterNodeEve
     this.current[i] = v;
     this.param(name).value = v;
     this.mirror.smkaf_set_param(handle, i, v);
-    this.dispatchEvent('change', { name, value: v });
+    this.emit('change', { name, value: v });
   }
 
   /** Current value as number (booleans 0/1, choices as index). */

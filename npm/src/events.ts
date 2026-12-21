@@ -1,30 +1,36 @@
 export type TypedListener<T> = (event: CustomEvent<T>) => void;
 
 /**
- * `addEventListener`/`removeEventListener` of an `EventTarget`, typed by `L`:
- * event names mapped to the `detail` of their `CustomEvent` (`void` for
- * none). Only the object itself dispatches its events.
+ * An `EventTarget` whose events are typed by `L`: event names mapped to the
+ * `detail` of their `CustomEvent` (`void` for none). `target` and
+ * `currentTarget` of the events are the emitter itself.
  */
-export class TypedEmitter<L> {
-  readonly #target = new EventTarget();
+export class TypedEmitter<L> extends EventTarget {
+  protected emit<K extends keyof L & string>(type: K, ...detail: L[K] extends void ? [] : [L[K]]): void {
+    this.dispatchEvent(new CustomEvent(type, { detail: detail[0] }));
+  }
+}
 
+// The typed overloads; the untyped ones keep it an EventTarget.
+export interface TypedEmitter<L> {
   addEventListener<K extends keyof L & string>(
     type: K,
     listener: TypedListener<L[K]> | null,
     options?: boolean | AddEventListenerOptions,
-  ): void {
-    this.#target.addEventListener(type, listener as EventListener | null, options);
-  }
-
+  ): void;
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
   removeEventListener<K extends keyof L & string>(
     type: K,
     listener: TypedListener<L[K]> | null,
     options?: boolean | EventListenerOptions,
-  ): void {
-    this.#target.removeEventListener(type, listener as EventListener | null, options);
-  }
-
-  protected dispatchEvent<K extends keyof L & string>(type: K, ...detail: L[K] extends void ? [] : [L[K]]): void {
-    this.#target.dispatchEvent(new CustomEvent(type, { detail: detail[0] }));
-  }
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ): void;
 }

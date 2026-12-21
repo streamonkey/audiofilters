@@ -165,7 +165,11 @@ assert.deepEqual(before.map((f) => f.meta.name), ['eq', 'gate', 'limiter']);
 edit.move(gate, 0); // no-op, no event
 edit.move(gate, 1);
 const nodeEvents = [];
-gate.addEventListener('change', (e) => nodeEvents.push(e.detail));
+gate.addEventListener('change', (e) => {
+  assert.equal(e.target, gate);
+  nodeEvents.push(e.detail);
+});
+assert.ok(gate instanceof EventTarget && edit instanceof EventTarget);
 gate.set('threshold', -40);
 gate.set('bypass', true);
 assert.deepEqual(nodeEvents, [{ name: 'threshold', value: -40 }, { name: 'bypass', value: 1 }]);
