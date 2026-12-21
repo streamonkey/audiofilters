@@ -1,6 +1,6 @@
 {
   "name": "audiofilters",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "streaMonkey audio filters (compressor, limiter, gate, EQ, de-esser, leveler, stereo tool) as WebAudio AudioWorklet nodes backed by WebAssembly",
   "license": "MIT",
   "repository": {
